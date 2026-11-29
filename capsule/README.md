@@ -1,0 +1,64 @@
+# Entanglement time capsule
+
+A test of whether anyone in the future can steer quantum outcomes that have already been recorded. It asks this of
+public archives of quantum randomness, using a convention published in advance. It is the experimental companion to
+`chronopost.past`: that module simulates what a channel to the past would have to obey, and this folder looks for one.
+
+## The commitment
+
+[CONVENTION_v1.txt](CONVENTION_v1.txt) fixes the targets, the statistic, the controls and the thresholds. Its SHA-256 is
+
+```
+ebdf5676ec8fa1608fd134751bccb7b1b6f61fd5c23267c75f9ffb5a4ef2374d
+```
+
+The commit that added it gives the public timestamp. To check that the file is unchanged:
+
+```sh
+sha256sum capsule/CONVENTION_v1.txt                          # Linux / macOS
+Get-FileHash capsule\CONVENTION_v1.txt -Algorithm SHA256     # Windows PowerShell
+```
+
+`.gitattributes` keeps git from changing the file's line endings, which would change the hash.
+
+## Database receiver (runs today, no special hardware)
+
+For every pulse of an archive, the convention derives 512 target bits from the pulse index. A future sender who can
+enforce consistency on past quantum outcomes is invited to make the pulse's output match. Ordinary quantum mechanics
+says each bit matches with probability exactly 1/2. Unpublished random control salts give the null distribution
+for exactly the same data. Pulses recorded before publication count too, because a sender would act after reading the
+convention.
+
+```sh
+pip install numpy scipy
+python database_inbox.py simulate                                   # check the statistics on synthetic data
+python fetch_beacon.py --days 1                                     # download NIST Beacon 2.0 pulses (resumable)
+python database_inbox.py file nist_chain2.jsonl "NIST-beacon-2.0/chain2"
+```
+
+First results are in [RESULTS.md](RESULTS.md). They are null: fewer than 7.2×10⁻⁴ of the bits were steered over 8 days.
+
+## Quantum-hardware experiments (`experiments/`)
+
+These run on IBM's simulated Heron chip (FakeTorino) by default. `run_plan_ibm.py --submit` sends the 10-qubit plan
+to real hardware, which needs an IBM Quantum account.
+
+| File | What it does |
+|---|---|
+| `lab_null_test.py` | A/B null test: entangled pairs versus classical coins, a bound on any signalling effect ε |
+| `short_gap_capsule.py` | The same check with a short delay between the steps (no loop, an ε bound only) |
+| `ten_qubit_loop_experiment.py`, `run_plan_ibm.py` | 10-qubit circuit that scrambles information and measures how much comes back (spectral form factor) |
+| `capsule_theory_sim.py` | Lloyd, Deutsch and ordinary rules compared on the capsule protocol |
+| `review_checks.py` | Independent checks: classical-copy equivalence, T1 memory error, exact binomial counts, Deutsch fixed point |
+
+```sh
+pip install numpy scipy qiskit qiskit-aer qiskit-ibm-runtime
+```
+
+Tested with Python 3.13, qiskit 2.6.2, qiskit-aer 0.18.4, qiskit-ibm-runtime 0.52.1, numpy 2.5.3 and scipy 1.18.1.
+
+## What a result would mean
+
+A null result is expected, and it cannot tell "nature does not post-select" from "nobody chose to send". A positive
+result would have to replicate on unseen pulses, on a second archive and in a blinded rerun, and a flaw in the
+source or the analysis would be far likelier than new physics.
