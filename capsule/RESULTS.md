@@ -20,8 +20,8 @@ batch 1's estimate were exact, batch 2 should have shown z ≈ +5.2; but that co
 it overstates the disagreement. The combined z = +0.10 is consistent with no steering.
 
 **Control rank p** is the fraction of the 200 fresh control salts scoring at least as high as the convention (floor
-1/201 ≈ 0.005). Because the salts are new every run, it varies between runs: an independent rerun of batch 1 gave
-0.030. With 200 controls it is a coarse check; the binomial p is the primary statistic.
+1/201 ≈ 0.005). Because the salts are new every run, it varies between runs: the independent audit got 0.030 for
+batch 1 and 0.726 for batch 2. With 200 controls it is a coarse check; the binomial p is the primary statistic.
 
 **Result.** Over 18–26 November 2026, a sender targeting convention v1 steered fewer than 7.2×10⁻⁴ of the NIST
 beacon's output bits (95%, one-sided). This is the null result ordinary physics predicts.
@@ -39,5 +39,6 @@ python database_inbox.py file batch1.jsonl "NIST-beacon-2.0/chain2"
 python database_inbox.py file batch2.jsonl "NIST-beacon-2.0/chain2"
 ```
 
-The convention's z and match rate reproduce exactly; an independent rerun on freshly downloaded pulses matched batch 1
-to every printed digit. The control values and rank p differ from run to run, because the salts are new each time.
+The convention's z and match rate reproduce exactly. An independent audit (30 Nov 2026) re-downloaded all 11,520
+pulses from the live beacon (no gaps, no duplicates) and matched batches 1, 2 and the combined set to every printed
+digit; its control rank p values were 0.030, 0.726 and 0.438. The control values and rank p differ from run to run, because the salts are new each time.
