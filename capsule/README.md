@@ -42,7 +42,9 @@ python database_inbox.py file nist_chain2.jsonl "NIST-beacon-2.0/chain2"
 
 CURBy-Q's 512-bit outputs are certified random by a loophole-free Bell test. [CURBY_NOTE_v1.txt](CURBY_NOTE_v1.txt)
 (SHA-256 `5984a5a9df0b8a42628d159863fe385467c54c67bd72bfad882d82f9a025bef7`) pins down, before any CURBy output was downloaded, how the convention applies: the pulse index is
-the CURBy-Q chain index of each `randomness` pulse, and the output is its 64-byte `randomness` field. The chain has
+the CURBy-Q chain index of each `randomness` pulse, and the output is its 64-byte `randomness` field.
+[CURBY_NOTE_v1_A.txt](CURBY_NOTE_v1_A.txt) (SHA-256 `7fd48bff207ef9edd17f41a5adf019b43240fd31cf996d305485bfc8d0c3df6e`), added during the download, restores leading zero
+bytes that CURBy's storage drops from about 1 output in 256. The chain has
 been offline since 22 Aug 2025, so its archive (rounds 1 to 28,297, so at most about 14.5 million bits) is fixed.
 
 ```sh
