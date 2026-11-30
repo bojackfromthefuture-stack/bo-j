@@ -1,0 +1,44 @@
+ENTANGLEMENT TIME CAPSULE - DATABASE RECEIVER CONVENTION v1
+
+1. Purpose
+   A standing invitation to any future sender able to enforce consistency on past quantum
+   outcomes (post-selected closed timelike curves, Lloyd's rule) to steer the output bits of
+   public quantum-randomness archives toward targets fixed by this document.
+
+2. Sources
+   SOURCE is one of these exact strings:
+     NIST-beacon-2.0/chainC   NIST Randomness Beacon 2.0, chain C (for example NIST-beacon-2.0/chain2),
+                              pulse index i, 512-bit outputValue
+     CURBy-Q                  CURBy quantum (Bell-test) randomness beacon, pulse index i, 512-bit output
+
+3. Targets
+   SALT = "ENTANGLEMENT-TIME-CAPSULE/v1"
+   For SOURCE and pulse index i (decimal, no leading zeros), the 512 target bits are
+     SHA-512( UTF-8( SALT + "|" + SOURCE + "|" + str(i) ) )
+   read most-significant bit first. The output bits are the pulse's 512-bit output read the
+   same way.
+
+4. Statistic
+   M = number of output bits equal to their target bits, over all pulses analysed; N = number
+   of bits. Under ordinary quantum mechanics M ~ Binomial(N, 1/2). The test is one-sided
+   (excess matches), reported as an exact binomial p-value and z = (M - N/2) / sqrt(N/4).
+
+5. Controls
+   Each analysis also scores the same pulses against at least 200 control salts drawn fresh
+   from a cryptographic random source at analysis time and never published or stored. Their
+   z-values give the null distribution for that dataset; the rank of the real z among them is
+   reported.
+
+6. Thresholds
+   z >= 5 with control rank p at its floor is a candidate, never a detection. A candidate must
+   replicate on pulses not yet examined, on a second source, and in a blinded rerun.
+   Otherwise the result is reported as a 95% one-sided upper limit on the steered fraction of
+   bits, u95 = (max(z, 0) + 1.645) / sqrt(N).
+
+7. Retroactivity
+   Pulses recorded before this document was published are valid inboxes: a sender would act
+   after reading it, and under Lloyd's rule the age of a quantum record does not matter.
+
+8. Expected result
+   Ordinary physics predicts a null result. A null result cannot distinguish "nature does not
+   post-select" from "no sender chose to send".

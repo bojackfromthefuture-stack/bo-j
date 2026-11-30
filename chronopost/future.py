@@ -68,7 +68,7 @@ except ImportError:  # pragma: no cover - depends on environment
 
 # Pure Python vs GMP squaring: measured 107k vs 594k/s at 2048 bits; assume 8x.
 PYTHON_VS_GMP_FACTOR = 8.0
-# Python's hashlib loop (~2.6M SHA-256/s here, dominated by call overhead) vs a
+# Python's hashlib loop (~2-4M SHA-256/s per core depending on the machine, dominated by call overhead) vs a
 # tight SHA-NI loop in C (~15-20M/s). Assume 8x. ASICs: use attacker_speedup.
 PYTHON_VS_NATIVE_HASH_FACTOR = 8.0
 

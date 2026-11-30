@@ -199,7 +199,8 @@ def ph_waves():
     print(f"  GW150914 (36 + 29 Msun): chirp mass {mc:.1f} Msun, 35 Hz -> merger in "
           f"{WV.time_to_merger(35, mc):.2f} s; the signal left {WV.lookback_years(410) / 1e9:.1f} Gyr ago")
     print(f"  GW170817: 1.7 s gap after {WV.lookback_years(40) / 1e6:.0f} Myr -> "
-          f"|v_gw - c|/c < {WV.gw_speed_bound():.0e}")
+          f"|v_gw - c|/c < {WV.gw_speed_bound():.0e} if both left together "
+          f"(published: -3e-15 to +7e-16)")
 
 
 def ph_twotime():
@@ -226,7 +227,8 @@ def ph_twotime():
                      ("grandfather (yes/no rule)", TT.grandfather_step())]:
         sols = TT.consistent_histories(f)
         print(f"  {label:<31}: consistent histories at x = {[round(v, 3) for v in sols] or 'none: paradox'}")
-    print("  => continuous physics always finds a consistent loop (Brouwer); only all-or-nothing rules fail.")
+    print("  => continuous loops on an interval always have a consistent history (Brouwer); yes/no rules,\n"
+          "     and continuous loops on a circle (a phase rotated by a fixed angle), can have none.")
     print("4. Bars's two-time physics: a gauge symmetry removes the extra time; ordinary physics is its shadow.")
 
 

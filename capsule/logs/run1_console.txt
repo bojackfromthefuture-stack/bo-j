@@ -1,0 +1,23 @@
+Run 1 console output, copied verbatim from the operator's terminal (Windows PowerShell), 29 Nov 2026 (PST).
+Download progress lines are abridged; analysis lines are complete.
+
+== Batch 1 (exploratory) ==
+PS> python fetch_beacon.py --days 1
+chain 2, pulses 2043550-2044989: 0 already saved, 1440 to fetch -> nist_chain2.jsonl
+  ...
+  1440/1440  (0.7/s, ~0 min left, 0 gaps)
+PS> python database_inbox.py file nist_chain2.jsonl "NIST-beacon-2.0/chain2"
+[NIST-beacon-2.0/chain2] bits 737,280  match rate 0.501145  z = +1.97  binomial p = 0.0247  controls z = -0.02 ± 1.01  rank p = 0.010  (5-sigma sensitivity: sender using >= 5.8e-03 of bits)
+
+== Accidental partial run (not a result) ==
+The first batch-2 download stopped on a server timeout after 59 pulses, and the analysis command, pasted on the same
+line, ran on those 59 pulses. Recorded for completeness only; the decision rule applies to the full batch.
+[NIST-beacon-2.0/chain2] bits 30,208  match rate 0.496193  z = -1.32  binomial p = 0.908  controls z = +0.00 ± 0.98  rank p = 0.915  (5-sigma sensitivity: sender using >= 2.9e-02 of bits)
+
+== Batch 2 (replication) ==
+PS> python fetch_beacon.py --first 2033470 --last 2043549 --out fresh_week.jsonl
+chain 2, pulses 2033470-2043549: 59 already saved, 10021 to fetch -> fresh_week.jsonl
+  ...
+  10021/10021  (0.8/s, ~0 min left, 0 gaps)
+PS> python database_inbox.py file fresh_week.jsonl "NIST-beacon-2.0/chain2"
+[NIST-beacon-2.0/chain2] bits 5,160,960  match rate 0.499859  z = -0.64  binomial p = 0.739  controls z = +0.11 ± 0.99  rank p = 0.786  (5-sigma sensitivity: sender using >= 2.2e-03 of bits)

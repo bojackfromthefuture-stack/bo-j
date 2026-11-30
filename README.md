@@ -7,18 +7,21 @@ Moving information through time, in both directions, as far as physics allows.
 `chronopost.future` uses **time-lock puzzles** (Rivest, Shamir and Wagner, 1996). A sealed
 capsule can only be opened after `t` *sequential* modular squarings. That work can't be
 spread across more machines, so `t` sets how far into the future the message arrives.
-The sender knows the factors of `n`, so sealing takes no time at all.
+In pure RSW mode the sender knows the factors of `n`, so sealing takes no time at all. The
+post-quantum hash chain (used by the default `hybrid` mode) has no such shortcut: sealing
+costs the same total work spread over cores, about 2 hours on 4 cores for a 1-hour lock.
 
 ```sh
 python -m chronopost calibrate                      # squarings/sec on this machine
 python -m chronopost seal "hello, future" --seconds 3600 -o capsule.json   # hybrid: RSW + post-quantum hash chain
-python -m chronopost open capsule.json              # ~1 hour of work on similar hardware
+python -m chronopost open capsule.json              # hybrid: ~10 h with gmpy2, ~16 h without, ~9 h without using --parallel
+                                                    # --mode rsw: ~1 h with gmpy2, ~8 h without
 ```
 
 The capsule JSON can be published: it contains no shortcut to the key.
 Format v3 offers `--mode rsw|hashchain|hybrid`: `hashchain` and the default `hybrid` resist
 quantum computers (Shor breaks RSW, not sequential hashing). It authenticates every field, enforces 2048-bit moduli, pads the message length,
-calibrates against GMP-speed attackers (install `gmpy2` to open ~5x faster), and supports
+calibrates against GMP-speed attackers (install `gmpy2` to open ~3-6x faster, machine-dependent), and supports
 `open --checkpoint` to resume. Read [SECURITY.md](SECURITY.md) for the threat model.
 
 ## To the past: simulated
@@ -38,6 +41,15 @@ python -m chronopost past            # grandfather, bootstrap, prophecy, noisy-g
 `ctc_solve` shows time-loop computing: the future self sends back the input unchanged if
 it solves the problem, and otherwise sends the next candidate. The only consistent
 histories are the ones where the past self already holds the answer.
+
+## To the past: tested
+
+[`capsule/`](capsule/) looks for a real channel to the past. A published convention
+([CONVENTION_v1.txt](capsule/CONVENTION_v1.txt), SHA-256 `ebdf5676…2374d`) invites any future sender able to
+steer past quantum outcomes to bias public quantum-randomness archives such as the NIST beacon. There are also
+small experiments written for IBM quantum hardware, so far run only on IBM's simulated chip. First run: 8 days of NIST pulses, null, with fewer than 7.2×10⁻⁴ of the
+bits steered ([RESULTS.md](capsule/RESULTS.md)). That folder needs `numpy` and `scipy` (plus `qiskit` for the
+hardware experiments); chronopost itself still needs nothing beyond the standard library.
 
 ## Real physics
 

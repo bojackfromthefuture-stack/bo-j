@@ -39,10 +39,11 @@
 3. **If it loops.** On a time circle, only self-reproducing histories exist.
    * Linear systems: an oscillator exists only if omega*T = 2*pi*n, so energy is quantised
      (E_n = n h / T). A damped system admits only "nothing happens".
-   * Continuous systems: Brouwer's theorem guarantees a consistent history. The
+   * Continuous systems on an interval or ball: Brouwer's theorem guarantees a consistent history. The
      billiard-ball paradox resolves with a glancing blow (x = 0.5). Some loops have
-     several solutions, and physics doesn't choose between them. Only all-or-nothing
-     rules, like the yes/no grandfather, have none. This links the physics to
+     several solutions, and physics doesn't choose between them. All-or-nothing
+     rules, like the yes/no grandfather, can have none; so can continuous loops on a
+     circle, such as a phase rotated by a fixed angle, where Brouwer does not apply. This links the physics to
      `chronopost.past`'s Novikov and Deutsch models.
 4. **Two-time physics (Bars).** With signature (d, 2) plus an Sp(2,R) gauge symmetry,
    the extra time is gauge. Ordinary physics appears as its "shadows", and causality
@@ -80,7 +81,8 @@ needs something not yet observed: FTL signals, exotic matter, or a second time d
   universe's boundary conditions remove them.
 * **Gravitational waves.** GW150914's chirp mass of 28 Msun gives 0.19 s from 35 Hz to
   merger, and that information left 1.3 billion years ago. GW170817 limits
-  |v_gw - c|/c to below 4e-16. Every wave we detect is information from the past, never
+  (v_gw - c)/c to between -3e-15 and +7e-16 (Abbott et al. 2017); the 4e-16 that a 1.7 s
+  gap over 40 Mpc gives assumes both signals left at the same instant. Every wave we detect is information from the past, never
   information sent to it.
 
 ## Squeezed light
