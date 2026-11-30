@@ -20,7 +20,6 @@ dephF=0.5*bell+0.5*np.kron(I2,Z)@bell@np.kron(I2,Z)                    # far hal
 print("1. inbox match under Lloyd, p=0.01:  Bell pair %.6f | classical copy %.6f | fully dephased pair %.6f"
       %(np.mean([lloyd_inbox(bell,m,p) for m in (0,1)]),np.mean([lloyd_inbox(classical,m,p) for m in (0,1)]),np.mean([lloyd_inbox(dephF,m,p) for m in (0,1)])))
 T1=150; T=100; print("2. T1-only bit-flip prediction at 100 us, T1=150 us: %.3f  (simulated FakeTorino calibration g/2 = %.3f; not real hardware)"%(0.5*(1-np.exp(-T/T1)),0.51/2))
-z5=1-binom.cdf(0,1,1)  # placeholder
 from scipy.stats import norm
 alpha=norm.sf(5)
 def exact_slots(q):

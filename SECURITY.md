@@ -40,7 +40,7 @@ opens it. It can be made **quantum-resistant**:
 
 | v1 weakness | v2 fix |
 |---|---|
-| Delay calibrated with pure-Python integers; GMP is ~3-6x faster depending on the machine (measured 107k vs 594k squarings/s at 2048 bits on one, 3.3x on another), so a "1 hour" capsule opened in ~11 min | Calibrate with gmpy2 when present; otherwise scale the attacker rate by 8x. `--attacker-speedup` adds headroom for faster hardware |
+| Delay calibrated with pure-Python integers; GMP is ~3-6x faster depending on the machine (measured 107k vs 594k squarings/s at 2048 bits on one, 3.3x on another), so a "1 hour" capsule opened in ~11-18 min | Calibrate with gmpy2 when present; otherwise scale the attacker rate by 8x. `--attacker-speedup` adds headroom for faster hardware |
 | Any modulus size accepted; 512-bit `n` can be factored and the puzzle skipped | `n` must be >= 2048 bits at seal and parse time (`--allow-insecure` for tests only) |
 | `note`, `t` and `sealed_at` were not authenticated | Every public field is in a canonical header, bound into the HKDF key derivation and the MAC |
 | Ad-hoc `SHA-256(secret||ctr)` keys and keystream | HKDF-SHA256 key derivation, HMAC-SHA256 used as a PRF in counter mode, encrypt-then-MAC |

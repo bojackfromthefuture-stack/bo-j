@@ -32,8 +32,9 @@ each part numerically.
      rotation of a phase has none). This is how the "billiard-ball paradox"
      resolves (Echeverria, Klinkhammer & Thorne 1991): the ball strikes
      its younger self a *glancing* blow, just enough to still enter the
-     time machine. Paradoxes need discontinuous rules, like the yes/no
-     grandfather in ``chronopost.past``.
+     time machine. Paradoxes need a discontinuous rule, like the yes/no
+     grandfather in ``chronopost.past``, or a state space with a hole in it,
+     like the circle above.
 
 4. **Bars's two-time physics** (I. Bars, 1998 on): spacetime with signature
    (d, 2) plus a gauge symmetry, Sp(2,R), that removes the extra time and
