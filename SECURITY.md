@@ -26,8 +26,9 @@ opens it. It can be made **quantum-resistant**:
   split across `links` parallel pieces. Mahmoody, Moran & Vadhan (2011) proved that hash
   functions alone can't do better. Measured at 2-4M SHA-256/s per core in Python, depending on the machine, with an
   assumed 8x faster native attacker (`PYTHON_VS_NATIVE_HASH_FACTOR`). A 1-hour lock
-  therefore takes about 2 hours to seal on 4 cores and about 8 hours to open in Python.
-  An opener with a native SHA-NI loop opens in about 1 hour.
+  therefore takes about 2 hours to seal on 4 cores and about 8 hours to walk in Python.
+  An attacker with a native SHA-NI loop walks it in about 1 hour, which is what sets the delay.
+  In hybrid mode the opener must also solve the RSW lock: see the README for full opening times.
 * **Link chaining.** Link i+1's start is XOR-encrypted under H(label || end of link i),
   so the links can only be walked in order. All the chain fields are in the
   authenticated header.
@@ -43,7 +44,7 @@ opens it. It can be made **quantum-resistant**:
 | Delay calibrated with pure-Python integers; GMP is ~3-6x faster depending on the machine (measured 107k vs 594k squarings/s at 2048 bits on one, 3.3x on another), so a "1 hour" capsule opened in ~11-18 min | Calibrate with gmpy2 when present; otherwise scale the attacker rate by 8x. `--attacker-speedup` adds headroom for faster hardware |
 | Any modulus size accepted; 512-bit `n` can be factored and the puzzle skipped | `n` must be >= 2048 bits at seal and parse time (`--allow-insecure` for tests only) |
 | `note`, `t` and `sealed_at` were not authenticated | Every public field is in a canonical header, bound into the HKDF key derivation and the MAC |
-| Ad-hoc `SHA-256(secret||ctr)` keys and keystream | HKDF-SHA256 key derivation, HMAC-SHA256 used as a PRF in counter mode, encrypt-then-MAC |
+| Ad-hoc `SHA-256(secret\|\|ctr)` keys and keystream | HKDF-SHA256 key derivation, HMAC-SHA256 used as a PRF in counter mode, encrypt-then-MAC |
 | Variable-length encoding of the puzzle solution | Fixed-length I2OSP encoding to `len(n)` bytes |
 | Ciphertext length = message length | ISO 7816-4 padding up to a 256-byte bucket (`--pad`) |
 | Loose JSON parsing | Strict types, version and format check, strict base64, size limits |
