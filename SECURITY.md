@@ -24,7 +24,7 @@ opens it. It can be made **quantum-resistant**:
   against Grover.
 * **The price of having no trapdoor.** The sealer does the same total work as the opener,
   split across `links` parallel pieces. Mahmoody, Moran & Vadhan (2011) proved that hash
-  functions alone can't do better. Measured here: 3.7M SHA-256/s per core, with an
+  functions alone can't do better. Measured at 2-4M SHA-256/s per core in Python, depending on the machine, with an
   assumed 8x faster native attacker (`PYTHON_VS_NATIVE_HASH_FACTOR`). A 1-hour lock
   therefore takes about 2 hours to seal on 4 cores and about 8 hours to open in Python.
   An opener with a native SHA-NI loop opens in about 1 hour.
@@ -40,7 +40,7 @@ opens it. It can be made **quantum-resistant**:
 
 | v1 weakness | v2 fix |
 |---|---|
-| Delay calibrated with pure-Python integers; GMP is ~5.5x faster (measured 107k vs 594k squarings/s at 2048 bits), so a "1 hour" capsule opened in ~11 min | Calibrate with gmpy2 when present; otherwise scale the attacker rate by 8x. `--attacker-speedup` adds headroom for faster hardware |
+| Delay calibrated with pure-Python integers; GMP is ~3-6x faster depending on the machine (measured 107k vs 594k squarings/s at 2048 bits on one, 3.3x on another), so a "1 hour" capsule opened in ~11 min | Calibrate with gmpy2 when present; otherwise scale the attacker rate by 8x. `--attacker-speedup` adds headroom for faster hardware |
 | Any modulus size accepted; 512-bit `n` can be factored and the puzzle skipped | `n` must be >= 2048 bits at seal and parse time (`--allow-insecure` for tests only) |
 | `note`, `t` and `sealed_at` were not authenticated | Every public field is in a canonical header, bound into the HKDF key derivation and the MAC |
 | Ad-hoc `SHA-256(secret||ctr)` keys and keystream | HKDF-SHA256 key derivation, HMAC-SHA256 used as a PRF in counter mode, encrypt-then-MAC |

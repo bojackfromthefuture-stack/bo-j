@@ -19,7 +19,7 @@ classical=0.5*(np.kron(ket(0),ket(0))+np.kron(ket(1),ket(1)))          # B=r, F=
 dephF=0.5*bell+0.5*np.kron(I2,Z)@bell@np.kron(I2,Z)                    # far half fully dephased
 print("1. inbox match under Lloyd, p=0.01:  Bell pair %.6f | classical copy %.6f | fully dephased pair %.6f"
       %(np.mean([lloyd_inbox(bell,m,p) for m in (0,1)]),np.mean([lloyd_inbox(classical,m,p) for m in (0,1)]),np.mean([lloyd_inbox(dephF,m,p) for m in (0,1)])))
-T1=150; T=100; print("2. T1-only bit-flip prediction at 100 us, T1=150 us: %.3f  (our calibration g/2 = %.3f)"%(0.5*(1-np.exp(-T/T1)),0.51/2))
+T1=150; T=100; print("2. T1-only bit-flip prediction at 100 us, T1=150 us: %.3f  (simulated FakeTorino calibration g/2 = %.3f; not real hardware)"%(0.5*(1-np.exp(-T/T1)),0.51/2))
 z5=1-binom.cdf(0,1,1)  # placeholder
 from scipy.stats import norm
 alpha=norm.sf(5)
@@ -42,8 +42,13 @@ def deutsch_inbox(m):
             P=np.kron(np.outer(b,b),ket(r)); pr[(r,o)]=np.trace(P@rho@P).real
     pfail=sum(v for (r,o),v in pr.items() if o!=0)
     # Deutsch fixed point of L under channel  rho_L -> (1-pfail) rho_L + pfail X rho_L X : any rho with <X>-symmetric part; e.g. I/2
-    sig=np.eye(2)/2
-    for _ in range(200): sig=(1-pfail)*sig+pfail*X@sig@X
-    # CR statistics after the interaction: the controlled X on L does not act on CR, so P(r) is unchanged
-    return sum(v for (r,o),v in pr.items() if r==m)
-print("4. Deutsch rule, explicit fixed point: P(r=m) = %.6f for m=0, %.6f for m=1"%(deutsch_inbox(0),deutsch_inbox(1)))
+    # Iterate the loop map from a pure start and check it converges to a fixed point (I/2 when 0 < pfail < 1).
+    sig=np.diag([1.0,0.0])
+    for _ in range(2000): sig=(1-pfail)*sig+pfail*X@sig@X
+    assert np.allclose(sig,(1-pfail)*sig+pfail*X@sig@X), "not a fixed point"
+    # The loop only receives a classically controlled X; nothing acts back on CR. So P(r) is the Born value for
+    # every fixed point sig: the fixed point is found and checked, but it cannot change the inbox statistics.
+    return sum(v for (r,o),v in pr.items() if r==m), sig
+(p0,s0),(p1,s1)=deutsch_inbox(0),deutsch_inbox(1)
+print("4. Deutsch rule: loop fixed point diag = %s (checked); P(r=m) = %.6f for m=0, %.6f for m=1,"
+      " independent of the fixed point"%(np.round(np.diag(s0).real,6),p0,p1))

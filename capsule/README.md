@@ -40,8 +40,10 @@ First results are in [RESULTS.md](RESULTS.md). They are null: fewer than 7.2×10
 
 ## Quantum-hardware experiments (`experiments/`)
 
-These run on IBM's simulated Heron chip (FakeTorino) by default. `run_plan_ibm.py --submit` sends the 10-qubit plan
-to real hardware, which needs an IBM Quantum account.
+These run on IBM's simulated Heron chip (FakeTorino) by default, and every number they print so far comes from that
+simulation, not from real hardware. `run_plan_ibm.py --submit` sends the 10-qubit plan to a real IBM chip, which needs
+an IBM Quantum account. Section numbers in the scripts refer to the unpublished study "A Hybrid Time-Loop Machine",
+which is not in this repository.
 
 | File | What it does |
 |---|---|

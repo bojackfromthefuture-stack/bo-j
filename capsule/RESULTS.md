@@ -5,17 +5,23 @@
 Scored with `database_inbox.py` under [CONVENTION_v1.txt](CONVENTION_v1.txt), 200 fresh control salts per run.
 Pulses downloaded with `fetch_beacon.py`, with no gaps in either range.
 
-| Batch | Pulse indices (UTC, approx.) | Bits | Match rate | z | Binomial p | Controls z | 95% limit on steered fraction |
-|---|---|---|---|---|---|---|---|
-| 1, exploratory | 2043550–2044989 (25–26 Nov) | 737,280 | 0.501145 | +1.97 | 0.025 | −0.02 ± 1.01 | < 4.2×10⁻³ |
-| 2, replication | 2033470–2043549 (18–25 Nov) | 5,160,960 | 0.499859 | −0.64 | 0.74 | +0.11 ± 0.99 | < 7.2×10⁻⁴ |
-| Combined | 11,520 pulses, 8 days | 5,898,240 | 0.500020 | +0.10 | 0.46 | — | < 7.2×10⁻⁴ |
+| Batch | Pulse indices (UTC, approx.) | Bits | Match rate | z | Binomial p | Controls z | Control rank p | 95% limit on steered fraction |
+|---|---|---|---|---|---|---|---|---|
+| 1, exploratory | 2043550–2044989 (25–26 Nov) | 737,280 | 0.501145 | +1.97 | 0.025 | −0.02 ± 1.01 | 0.010 | < 4.2×10⁻³ |
+| 2, replication | 2033470–2043549 (18–25 Nov) | 5,160,960 | 0.499859 | −0.64 | 0.74 | +0.11 ± 0.99 | 0.786 | < 7.2×10⁻⁴ |
+| Combined | 11,520 pulses, 8 days | 5,898,240 | 0.500020 | +0.10 | 0.46 | — | — | < 7.2×10⁻⁴ |
 
 **Decision rule for batch 2**, set after batch 1 and before batch 2 was downloaded: fresh z below 2 means batch 1
 was noise; 3 or more means test another batch; about 5 means worth taking seriously.
 
-**Reading.** Batch 1's z = +1.97 would mean a sender steering about 2.3×10⁻³ of the bits. At that rate batch 2
-should have shown z ≈ +5.2. It showed −0.64, 5.9σ below that prediction, so batch 1 was a fluctuation.
+**Reading.** Batch 2's z = −0.64 is below 2, so under the rule batch 1 was noise. Batch 1's estimate of the steered
+fraction, (2.3 ± 1.2)×10⁻³, and batch 2's, (−0.3 ± 0.4)×10⁻³, differ by 2.1σ once both uncertainties are counted. If
+batch 1's estimate were exact, batch 2 should have shown z ≈ +5.2; but that comparison ignores batch 1's own error, so
+it overstates the disagreement. The combined z = +0.10 is consistent with no steering.
+
+**Control rank p** is the fraction of the 200 fresh control salts scoring at least as high as the convention (floor
+1/201 ≈ 0.005). Because the salts are new every run, it varies between runs: an independent rerun of batch 1 gave
+0.030. With 200 controls it is a coarse check; the binomial p is the primary statistic.
 
 **Result.** Over 18–26 November 2026, a sender targeting convention v1 steered fewer than 7.2×10⁻⁴ of the NIST
 beacon's output bits (95%, one-sided). This is the null result ordinary physics predicts.
@@ -33,5 +39,5 @@ python database_inbox.py file batch1.jsonl "NIST-beacon-2.0/chain2"
 python database_inbox.py file batch2.jsonl "NIST-beacon-2.0/chain2"
 ```
 
-The convention's z and match rate reproduce exactly. The control values differ slightly from run to run, because the
-salts are new each time.
+The convention's z and match rate reproduce exactly; an independent rerun on freshly downloaded pulses matched batch 1
+to every printed digit. The control values and rank p differ from run to run, because the salts are new each time.

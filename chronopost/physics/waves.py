@@ -350,7 +350,11 @@ def chirp(f0_hz: float, mchirp_sun: float, f_max_hz: float = 300.0, points: int 
 
 
 def gw_speed_bound(distance_mpc: float = 40.0, delay_s: float = 1.7) -> float:
-    """|v_gw - c| / c implied if the whole delay were due to a speed difference."""
+    """|v_gw - c| / c implied if the whole delay were due to a speed difference.
+
+    Assumes both signals left together. Allowing for an emission lag, Abbott et al.
+    (2017, ApJL 848 L13) give -3e-15 <= (v_gw - c)/c <= +7e-16.
+    """
     return C * delay_s / (distance_mpc * MPC)
 
 

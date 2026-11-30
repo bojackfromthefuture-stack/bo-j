@@ -27,8 +27,9 @@ each part numerically.
      oscillator can exist only if omega*T is a multiple of 2*pi, so
      frequencies (and, with hbar, energies E = n h / T) are quantised.
      A damped system has only the trivial history: nature allows nothing.
-   * Continuous systems: Brouwer's fixed-point theorem guarantees at least
-     one consistent history. This is how the "billiard-ball paradox"
+   * Continuous systems on an interval or ball: Brouwer's fixed-point theorem
+     guarantees at least one consistent history (not on a circle: a fixed
+     rotation of a phase has none). This is how the "billiard-ball paradox"
      resolves (Echeverria, Klinkhammer & Thorne 1991): the ball strikes
      its younger self a *glancing* blow, just enough to still enter the
      time machine. Paradoxes need discontinuous rules, like the yes/no

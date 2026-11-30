@@ -7,7 +7,9 @@ Moving information through time, in both directions, as far as physics allows.
 `chronopost.future` uses **time-lock puzzles** (Rivest, Shamir and Wagner, 1996). A sealed
 capsule can only be opened after `t` *sequential* modular squarings. That work can't be
 spread across more machines, so `t` sets how far into the future the message arrives.
-The sender knows the factors of `n`, so sealing takes no time at all.
+In pure RSW mode the sender knows the factors of `n`, so sealing takes no time at all. The
+post-quantum hash chain (used by the default `hybrid` mode) has no such shortcut: sealing
+costs the same total work spread over cores, about 2 hours on 4 cores for a 1-hour lock.
 
 ```sh
 python -m chronopost calibrate                      # squarings/sec on this machine
@@ -18,7 +20,7 @@ python -m chronopost open capsule.json              # ~1 hour of work on similar
 The capsule JSON can be published: it contains no shortcut to the key.
 Format v3 offers `--mode rsw|hashchain|hybrid`: `hashchain` and the default `hybrid` resist
 quantum computers (Shor breaks RSW, not sequential hashing). It authenticates every field, enforces 2048-bit moduli, pads the message length,
-calibrates against GMP-speed attackers (install `gmpy2` to open ~5x faster), and supports
+calibrates against GMP-speed attackers (install `gmpy2` to open ~3-6x faster, machine-dependent), and supports
 `open --checkpoint` to resume. Read [SECURITY.md](SECURITY.md) for the threat model.
 
 ## To the past: simulated
@@ -44,7 +46,7 @@ histories are the ones where the past self already holds the answer.
 [`capsule/`](capsule/) looks for a real channel to the past. A published convention
 ([CONVENTION_v1.txt](capsule/CONVENTION_v1.txt), SHA-256 `ebdf5676…2374d`) invites any future sender able to
 steer past quantum outcomes to bias public quantum-randomness archives such as the NIST beacon. There are also
-small IBM quantum-hardware experiments. First run: 8 days of NIST pulses, null, with fewer than 7.2×10⁻⁴ of the
+small experiments written for IBM quantum hardware, so far run only on IBM's simulated chip. First run: 8 days of NIST pulses, null, with fewer than 7.2×10⁻⁴ of the
 bits steered ([RESULTS.md](capsule/RESULTS.md)). That folder needs `numpy` and `scipy` (plus `qiskit` for the
 hardware experiments); chronopost itself still needs nothing beyond the standard library.
 
