@@ -19,7 +19,7 @@ sha256sum capsule/CONVENTION_v1.txt                          # Linux / macOS
 Get-FileHash capsule\CONVENTION_v1.txt -Algorithm SHA256     # Windows PowerShell
 ```
 
-`.gitattributes` keeps git from changing the file's line endings, which would change the hash.
+`.gitattributes` keeps git from changing these files' line endings, which would change their hashes.
 
 ## Database receiver (runs today, no special hardware)
 
@@ -29,11 +29,25 @@ says each bit matches with probability exactly 1/2. Unpublished random control s
 for exactly the same data. Pulses recorded before publication count too, because a sender would act after reading the
 convention.
 
+Run these from the `capsule` folder:
+
 ```sh
 pip install numpy scipy
 python database_inbox.py simulate                                   # check the statistics on synthetic data
 python fetch_beacon.py --days 1                                     # download NIST Beacon 2.0 pulses (resumable)
 python database_inbox.py file nist_chain2.jsonl "NIST-beacon-2.0/chain2"
+```
+
+### Second source: CURBy-Q (Bell-test randomness)
+
+CURBy-Q's 512-bit outputs are certified random by a loophole-free Bell test. [CURBY_NOTE_v1.txt](CURBY_NOTE_v1.txt)
+(SHA-256 `5984a5a9df0b8a42628d159863fe385467c54c67bd72bfad882d82f9a025bef7`) pins down, before any CURBy output was downloaded, how the convention applies: the pulse index is
+the CURBy-Q chain index of each `randomness` pulse, and the output is its 64-byte `randomness` field. The chain has
+been offline since 22 Aug 2025, so its archive (rounds 1 to 28,297, so at most about 14.5 million bits) is fixed.
+
+```sh
+python fetch_curby.py                                  # all rounds from the Twine API (resumable, 4 parallel requests)
+python database_inbox.py file curbyq.jsonl CURBy-Q
 ```
 
 First results are in [RESULTS.md](RESULTS.md). They are null: fewer than 7.2×10⁻⁴ of the bits were steered over 8 days.
@@ -47,10 +61,10 @@ which is not in this repository.
 
 | File | What it does |
 |---|---|
-| `lab_null_test.py` | A/B null test: entangled pairs versus classical coins, a bound on any signalling effect ε |
+| `lab_null_test.py` | A/B null test on teleportation: a flag tied to the Bell outcome (test) versus two independent quantum coins (control), giving a bound on any loop effect ε |
 | `short_gap_capsule.py` | The same check with a short delay between the steps (no loop, an ε bound only) |
 | `ten_qubit_loop_experiment.py`, `run_plan_ibm.py` | 10-qubit circuit that scrambles information and measures how much comes back (spectral form factor) |
-| `capsule_theory_sim.py` | Lloyd, Deutsch and ordinary rules compared on the capsule protocol |
+| `capsule_theory_sim.py` | Lloyd's rule and ordinary quantum mechanics compared on the capsule protocol (Deutsch's rule is in `review_checks.py`) |
 | `review_checks.py` | Independent checks: classical-copy equivalence, T1 memory error, exact binomial counts, Deutsch fixed point |
 
 ```sh

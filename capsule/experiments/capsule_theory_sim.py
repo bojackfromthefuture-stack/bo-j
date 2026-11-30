@@ -108,5 +108,6 @@ def h(x): return 0 if x in (0, 1) else -x * np.log2(x) - (1 - x) * np.log2(1 - x
 for g, p in [(0.0, 1e-4), (0.02, 1e-4), (0.2, 1e-3), (0.5, 1e-2)]:
     e = 1 - ((1 + p) - (g / 2) * (1 - p)) / (1 + 3 * p)
     # slots for a 5-sigma one-sided detection of match-rate 1-e against 1/2 with 50% power
+    # (normal approximation; the exact binomial counts, slightly fewer, are in review_checks.py)
     n = int(np.ceil((5 * 0.5 / (0.5 - e)) ** 2))
-    print(f"  g={g:<5} p={p:<6}: bit error {e:.4f}, capacity {1-h(e):.3f} bits/slot, ~{n} slots for a 5-sigma beacon")
+    print(f"  g={g:<5} p={p:<6}: bit error {e:.4f}, capacity {1-h(e):.3f} bits/slot, ~{n} slots for a 5-sigma beacon (normal approx.)")
