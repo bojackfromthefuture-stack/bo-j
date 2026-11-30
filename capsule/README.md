@@ -76,6 +76,15 @@ pip install numpy scipy qiskit qiskit-aer qiskit-ibm-runtime
 
 Tested with Python 3.13, qiskit 2.6.2, qiskit-aer 0.18.4, qiskit-ibm-runtime 0.52.1, numpy 2.5.3 and scipy 1.18.1.
 
+**ER = EPR and the wording rule.** In holographic models, entanglement is tied to spacetime geometry, and ER = EPR
+conjectures that entangled systems are joined by Einstein–Rosen bridges
+([Maldacena & Susskind 2013](https://arxiv.org/abs/1306.0533)). Those bridges carry no signals, which is what the
+null tests here check operationally. The 10-qubit circuit belongs to the same family as the 2022 traversable-wormhole
+experiment on Google's Sycamore processor ([Jafferis et al.](https://doi.org/10.1038/s41586-022-05424-3)), whose
+interpretation was disputed ([Kobrin, Schuster & Yao](https://arxiv.org/abs/2302.07897)). Its results are to be
+described as a scrambling measurement, how much information comes back, never as creating or observing a wormhole.
+This rule was set on 30 Nov 2026, before any hardware data existed.
+
 ## What a result would mean
 
 A null result is expected, and it cannot tell "nature does not post-select" from "nobody chose to send". A positive
