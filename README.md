@@ -14,7 +14,7 @@ costs the same total work spread over cores, about 2 hours on 4 cores for a 1-ho
 ```sh
 python -m chronopost calibrate                      # squarings/sec on this machine
 python -m chronopost seal "hello, future" --seconds 3600 -o capsule.json   # hybrid: RSW + post-quantum hash chain
-python -m chronopost open capsule.json              # hybrid: ~10 h with gmpy2, ~16 h without, ~9 h without using --parallel
+python -m chronopost open capsule.json              # hybrid: ~10 h with gmpy2, ~16 h without (~9 h without gmpy2 if you use --parallel)
                                                     # --mode rsw: ~1 h with gmpy2, ~8 h without
 ```
 
