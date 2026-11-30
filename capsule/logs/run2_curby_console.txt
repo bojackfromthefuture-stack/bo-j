@@ -1,6 +1,7 @@
-Run 2 console output (CURBy-Q), copied verbatim from the operator's terminal (Windows PowerShell), 30 Nov 2026 (PST).
+Run 2 console output (CURBy-Q), copied from the operator's terminal (Windows PowerShell), 30 Nov 2026 (PST).
 An earlier attempt with the first version of fetch_curby.py saved 261 rounds and stopped at round 262's 63-byte output;
-this run resumed from those 261 with the version implementing CURBY_NOTE_v1_A.txt. Progress lines are abridged.
+this run resumed from those 261 with the version implementing CURBY_NOTE_v1_A.txt. Progress lines are abridged
+and the local folder path is shortened to "capsule"; everything else is verbatim.
 
 PS> cd capsule
 PS capsule> python fetch_curby.py --workers 8
