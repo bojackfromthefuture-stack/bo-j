@@ -19,9 +19,11 @@ fraction, (2.3 ± 1.2)×10⁻³, and batch 2's, (−0.3 ± 0.4)×10⁻³, differ
 batch 1's estimate were exact, batch 2 should have shown z ≈ +5.2; but that comparison ignores batch 1's own error, so
 it overstates the disagreement. The combined z = +0.10 is consistent with no steering.
 
-**Control rank p** (the values in the table are from the original runs' console output) is the fraction of the 200 fresh control salts scoring at least as high as the convention (floor
-1/201 ≈ 0.005). Because the salts are new every run, it varies between runs: the independent audit got 0.030 for
-batch 1 and 0.726 for batch 2. With 200 controls it is a coarse check; the binomial p is the primary statistic.
+**Control rank p** is the fraction of the 200 fresh control salts scoring at least as high as the convention (floor
+1/201 ≈ 0.005). The values in the table are from the original runs' console output, committed verbatim in
+[logs/run1_console.txt](logs/run1_console.txt) (0.010 = 2/201, 0.786 = 158/201).
+Because the salts are new every run, rank p varies between runs: the independent audit got 0.030 for batch 1 and
+0.726 for batch 2. With 200 controls it is a coarse check; the binomial p is the primary statistic.
 
 **Result.** Over 18–26 November 2026, a sender targeting convention v1 steered fewer than 7.2×10⁻⁴ of the NIST
 beacon's output bits (95%, one-sided). This is the null result ordinary physics predicts.
