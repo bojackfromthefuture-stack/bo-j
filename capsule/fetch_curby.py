@@ -39,7 +39,7 @@ def to_bytes(v):
     """payload.randomness: DAG-JSON bytes {"/": {"bytes": base64}}, or hex / list fallbacks."""
     if isinstance(v, dict) and isinstance(v.get("/"), dict) and "bytes" in v["/"]:
         s = v["/"]["bytes"]
-        return base64.b64decode(s + "=" * (-len(s) % 4))
+        return base64.b64decode(s + "=" * (-len(s) % 4), validate=True)   # never skip characters silently
     if isinstance(v, str) and len(v) == 128:
         return bytes.fromhex(v)
     if isinstance(v, list):
@@ -50,6 +50,7 @@ def parse_round(n, pulses):
     """-> ("ok", record) | ("error", None) | ("missing", None) | ("incomplete", None)"""
     if not pulses:
         return "missing", None
+    n_bits_out = None
     for p in pulses:
         c = content(p)
         pl = c.get("payload", {})
@@ -58,14 +59,22 @@ def parse_round(n, pulses):
         chain = c.get("chain", {}).get("/") if isinstance(c.get("chain"), dict) else c.get("chain")
         if chain != CURBYQ_CID:
             raise ValueError(f"round {n}: pulse not on the CURBy-Q chain ({chain})")
+        if pl.get("stage") == "request":
+            n_bits_out = pl.get("parameters", {}).get("nBitsOut")
         if pl.get("stage") == "error":
             return "error", None
         if pl.get("stage") == "randomness":
             out = to_bytes(pl["randomness"])
+            raw = len(out)
+            if raw < 64 and n_bits_out == 512:
+                # CURBY_NOTE_v1_A.txt: the 512-bit output was stored as a number, dropping leading zero
+                # bytes; restore them so the output is the full 512 bits again
+                out = bytes(64 - raw) + out
             if len(out) != 64:
-                raise ValueError(f"round {n}: randomness is {len(out)} bytes, expected 64")
+                raise ValueError(f"round {n}: randomness is {raw} bytes with nBitsOut={n_bits_out}; "
+                                 f"not covered by CURBY_NOTE_v1_A.txt, stop and report")
             return "ok", {"source": "CURBy-Q", "round": n, "pulseIndex": int(c["index"]),
-                          "timeStamp": pl.get("timestamp"), "outputValue": out.hex()}
+                          "timeStamp": pl.get("timestamp"), "rawBytes": raw, "outputValue": out.hex()}
     return "incomplete", None
 
 def main():
@@ -99,6 +108,9 @@ def main():
                 status, rec = parse_round(n, fut.result())
             except Failed as e:
                 failed.append(n); print(f"  skipped for now: {e}", flush=True); continue
+            except ValueError as e:
+                ex.shutdown(wait=False, cancel_futures=True)
+                sys.exit(f"stopped: {e}")
             with lock:
                 counts[status] += 1
                 if rec:
@@ -110,14 +122,26 @@ def main():
                 print(f"  {k}/{len(todo)}  ({rate:.1f}/s, ~{(len(todo) - k) / rate / 60:.0f} min left)  {counts}", flush=True)
 
     with open(a.out) as f:
-        idx = [json.loads(l)["pulseIndex"] for l in f if l.strip()]
+        recs = [json.loads(l) for l in f if l.strip()]
+    idx = [r["pulseIndex"] for r in recs]
     if len(set(idx)) != len(idx):
         sys.exit("duplicate pulse indices in the output file: do not analyse it; report this")
+    short = {}
+    for r in recs:
+        short[r.get("rawBytes", 64)] = short.get(r.get("rawBytes", 64), 0) + 1
+    full = a.out.replace(".jsonl", "") + "_64only.jsonl"
+    with open(full, "w") as f:                       # sensitivity check of CURBY_NOTE_v1_A.txt
+        for r in recs:
+            if r.get("rawBytes", 64) == 64:
+                f.write(json.dumps(r) + "\n")
+    print(f"stored output lengths (bytes: rounds): {dict(sorted(short.items(), reverse=True))}; "
+          f"if leading zeros were dropped, expect about {len(recs) / 256:.0f} at 63 bytes (1 in 256)")
     if failed:
         print(f"\n{len(failed)} rounds could not be fetched. Run the same command again before testing.")
         return
     print(f"\nsaved {len(idx)} randomness pulses ({len(idx) * 512:,} bits). Now run:")
-    print(f"  python database_inbox.py file {a.out} CURBy-Q")
+    print(f"  python database_inbox.py file {a.out} CURBy-Q          # primary (CURBY_NOTE_v1_A.txt)")
+    print(f"  python database_inbox.py file {full} CURBy-Q   # sensitivity check: full-length outputs only")
 
 if __name__ == "__main__":
     main()

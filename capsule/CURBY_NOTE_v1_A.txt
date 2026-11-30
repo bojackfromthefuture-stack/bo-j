@@ -1,0 +1,27 @@
+ENTANGLEMENT TIME CAPSULE - CURBY_NOTE_v1, ADDENDUM A: SHORT STORED OUTPUTS
+
+Written 30 Nov 2026, during the CURBy-Q download and before any CURBy output was scored.
+
+1. What happened
+   The download stopped at round 262: its payload.randomness decoded to 63 bytes, not 64. Only that
+   length was seen; no output values were looked at or scored. The rounds downloaded before it
+   (about 200) all decoded to 64 bytes.
+
+2. Cause
+   Each round requests nBitsOut = 512. An output whose first byte is zero, stored as a number, loses
+   that byte: 1 round in 256 is expected to come out 63 bytes long (1 in 65,536 at 62 bytes). That fits a
+   first short round near round 262. Decoding is now strict (no characters skipped), so a different
+   cause would show up as an error rather than a wrong length.
+
+3. Rule
+   If a randomness pulse decodes to fewer than 64 bytes and its round's request has nBitsOut = 512, the
+   missing leading zero bytes are restored, giving the full 512-bit output. Any other case stops the
+   download for review. Each record keeps the stored length as rawBytes.
+
+4. Analysis (adds to CURBY_NOTE_v1.txt section 5)
+   Primary: all rounds, short outputs restored as above.
+   Sensitivity check: only rounds stored at the full 64 bytes, reported alongside.
+   Both are fair under ordinary quantum mechanics: the targets are SHA-512 values fixed by the pulse
+   index alone, so every output bit, including a restored zero, matches its target with probability 1/2.
+   Diagnostic: the share of 63-byte outputs should be close to 1/256. A share far from that would point
+   to a different cause and is to be reported before the results are interpreted.
