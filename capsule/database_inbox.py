@@ -36,6 +36,9 @@ def output_bits(hexvalue):
     return np.unpackbits(np.frombuffer(bytes.fromhex(hexvalue), dtype=np.uint8))
 
 def matches(pulses, source, salt=SALT):
+    idx = [i for i, _ in pulses]
+    if len(set(idx)) != len(idx):
+        raise ValueError("duplicate pulse indices in the data; each pulse must be scored once")
     m = n = 0
     for idx, hexv in pulses:
         o = output_bits(hexv); t = target_bits(source, idx, salt)
@@ -55,13 +58,14 @@ def analyse(pulses, source, n_controls=200, rng=None):
     ctrl = np.array(ctrl)
     rank = (np.sum(ctrl >= z) + 1) / (n_controls + 1)
     u_min = 5 / np.sqrt(n)                                # sender usage fraction detectable at 5 sigma (e ~ 0)
+    u95 = (max(z, 0) + 1.645) / np.sqrt(n)                # convention v1 section 6: 95% one-sided upper limit
     return dict(bits=n, matches=m, rate=m / n, z=z, p_binomial=p_exact, control_z_mean=ctrl.mean(),
-                control_z_sd=ctrl.std(ddof=1), control_rank_p=rank, detectable_usage_fraction=u_min)
+                control_z_sd=ctrl.std(ddof=1), control_rank_p=rank, detectable_usage_fraction=u_min, u95=u95)
 
 def report(r, label):
     print(f"[{label}] bits {r['bits']:,}  match rate {r['rate']:.6f}  z = {r['z']:+.2f}  "
           f"binomial p = {r['p_binomial']:.3g}  controls z = {r['control_z_mean']:+.2f} ± {r['control_z_sd']:.2f}  "
-          f"rank p = {r['control_rank_p']:.3f}  (5-sigma sensitivity: sender using >= {r['detectable_usage_fraction']:.1e} of bits)")
+          f"rank p = {r['control_rank_p']:.3f}  95% limit u < {r['u95']:.1e}  (5-sigma sensitivity: sender using >= {r['detectable_usage_fraction']:.1e} of bits)")
 
 def simulate(n_pulses=20000, usage=0.0, bit_error=0.0, seed=1):
     rng = np.random.default_rng(seed); source = "SIMULATED"; pulses = []

@@ -1,0 +1,38 @@
+ENTANGLEMENT TIME CAPSULE - CONVENTION v1, NOTE ON SOURCE "CURBy-Q"
+
+This note fixes how CONVENTION_v1.txt applies to CURBy before any CURBy output has been downloaded or
+scored. It changes nothing in CONVENTION_v1.txt; it only pins down the words "pulse index i" and "512-bit
+output" for this source, which the convention left general.
+
+1. The archive
+   CURBy-Q is the device-independent (Bell-test) randomness chain of the CU Randomness Beacon, Twine chain
+   CID bafyriqhijw5soalbtppuwwjbskfiriqy6swa5qd5trgbzx4nypnu7mp7iyhx7m2iin2nxnglmngvjgirzb7bvlisxq3uygoik7ozbybxnftiw
+   Each round is a run of consecutive pulses on that chain: "request", "precommit", then "randomness" or
+   "error". Only "randomness" pulses carry an output.
+
+2. Pulse index i
+   i is the CURBy-Q chain pulse index (field data.content.index) of the "randomness" pulse, as the
+   convention says "pulse index" and the CURBy paper numbers pulses by that chain index. It is not the
+   round number. Example of the format: round 28297's randomness pulse has index 84646.
+
+3. Output bits
+   The 512 output bits are the 64 bytes of payload.randomness of that pulse (base64 in the DAG-JSON
+   encoding), read most-significant bit first, as for NIST in section 3 of the convention.
+
+4. Data included
+   Every "randomness" pulse on the CURBy-Q chain, from the first to the last available when downloaded.
+   Rounds ending in "error" have no output and are left out. The chain has published nothing since
+   22 Aug 2025 (newest complete round 28297), so the archive is fixed; if it resumes, later pulses form
+   a separate, later batch.
+   Pulses are taken from the public Twine API (https://api.entwine.me). Their signatures are not
+   re-checked by this analysis; CURBy's own client (curby_verify) can check any round.
+
+5. Analysis, fixed in advance
+   Primary: all included CURBy-Q pulses as one batch, scored exactly as CONVENTION_v1.txt sections 4-6
+   (exact one-sided binomial p, z, at least 200 fresh control salts and their rank, 95% upper limit u95).
+   Secondary: CURBy-Q pooled with NIST run 1 (all bits together), reported alongside, never instead.
+   A candidate (z >= 5) would need the replication steps of section 6 before any claim.
+
+6. What was seen before this note
+   Only the structure of round 28297's three pulses, with the randomness value hidden. No CURBy output
+   bits were seen.
