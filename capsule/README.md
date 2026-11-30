@@ -52,7 +52,8 @@ python fetch_curby.py                                  # all rounds from the Twi
 python database_inbox.py file curbyq.jsonl CURBy-Q
 ```
 
-First results are in [RESULTS.md](RESULTS.md). They are null: fewer than 7.2×10⁻⁴ of the bits were steered over 8 days.
+Results are in [RESULTS.md](RESULTS.md). Both runs are null: fewer than 7.2×10⁻⁴ of NIST's bits were steered over 8 days,
+and fewer than 6.1×10⁻⁴ of CURBy-Q's 14.3 million Bell-certified bits (5.0×10⁻⁴ pooled).
 
 ## Quantum-hardware experiments (`experiments/`)
 

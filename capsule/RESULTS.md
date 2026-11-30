@@ -32,6 +32,39 @@ beacon's output bits (95%, one-sided). This is the null result ordinary physics 
 first committed publicly in this repository afterwards, so run 1 is not formally pre-registered. Every later run is.
 As of 29 Nov 2026 the beacon's newest pulse was 2044989 (26 Nov, 18:08 UTC).
 
+## Run 2: CURBy-Q, Bell-test certified randomness (all rounds, November 2026)
+
+Scored under [CONVENTION_v1.txt](CONVENTION_v1.txt) as fixed for this source by [CURBY_NOTE_v1.txt](CURBY_NOTE_v1.txt)
+and [CURBY_NOTE_v1_A.txt](CURBY_NOTE_v1_A.txt), both committed before any CURBy output was scored. Downloaded
+30 Nov 2026 with `fetch_curby.py`; the run's console output is in [logs/run2_curby_console.txt](logs/run2_curby_console.txt).
+
+**Data.** Rounds 1–28,297, every round CURBy-Q completed up to 22 Aug 2025, when it went offline.
+
+| Rounds | Count |
+|---|---|
+| With a randomness output (scored) | 28,026 |
+| Ended in a certification error (no output) | 265 |
+| Request and precommit only, no outcome (no output) | 5 |
+| Round number with no pulses | 1 |
+| Total | 28,297 |
+
+Errors were rare early (about 0.3%, as CURBy reported for its first 40 days) and clustered after round ~21,000,
+giving 0.94% overall. Rounds without an output can't carry a message and are excluded, as the note fixes.
+
+**Short outputs (diagnostic of CURBY_NOTE_v1_A).** 107 outputs were stored as 63 bytes, none shorter. Restoring
+dropped leading zero bytes predicts 28,026/256 = 109.5 ± 10.4, so the count fits that cause (0.2σ).
+
+| Analysis | Bits | Match rate | z | Binomial p | Controls z | Control rank p | 95% limit on steered fraction |
+|---|---|---|---|---|---|---|---|
+| Primary: all 28,026 outputs | 14,349,312 | 0.500086 | +0.65 | 0.258 | −0.03 ± 0.94 | 0.229 | < 6.1×10⁻⁴ |
+| Sensitivity: 27,919 full-length outputs only | 14,294,528 | 0.500087 | +0.65 | 0.257 | −0.00 ± 1.05 | 0.279 | < 6.1×10⁻⁴ |
+| Secondary: pooled with NIST run 1 | 20,247,552 | 0.500066 | +0.60 | 0.27 | — | — | < 5.0×10⁻⁴ |
+
+**Result.** Over CURBy-Q's whole archive, a sender targeting convention v1 steered fewer than 6.1×10⁻⁴ of the
+Bell-certified output bits (95%, one-sided); with NIST run 1 pooled, fewer than 5.0×10⁻⁴. Null, as ordinary physics
+predicts. The two analyses agree, so restoring the 107 short outputs changed nothing. The pooled row was computed from
+the two runs' published match counts (exact counts are fixed to within a few bits by the printed rates).
+
 ## Reproduce
 
 ```sh
@@ -44,3 +77,11 @@ python database_inbox.py file batch2.jsonl "NIST-beacon-2.0/chain2"
 The convention's z and match rate reproduce exactly. An independent audit (30 Nov 2026) re-downloaded all 11,520
 pulses from the live beacon (no gaps, no duplicates) and matched batches 1, 2 and the combined set to every printed
 digit; its control rank p values were 0.030, 0.726 and 0.438. The control values and rank p differ from run to run, because the salts are new each time.
+
+Run 2 (the CURBy archive is fixed, so the outputs reproduce exactly):
+
+```sh
+python fetch_curby.py
+python database_inbox.py file curbyq.jsonl CURBy-Q
+python database_inbox.py file curbyq_64only.jsonl CURBy-Q
+```

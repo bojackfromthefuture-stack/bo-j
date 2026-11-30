@@ -1,0 +1,25 @@
+Run 2 console output (CURBy-Q), copied from the operator's terminal (Windows PowerShell), 30 Nov 2026 (PST).
+An earlier attempt with the first version of fetch_curby.py saved 261 rounds and stopped at round 262's 63-byte output;
+this run resumed from those 261 with the version implementing CURBY_NOTE_v1_A.txt. Progress lines are abridged
+and the local folder path is shortened to "capsule"; everything else is verbatim.
+
+PS> cd capsule
+PS capsule> python fetch_curby.py --workers 8
+latest complete round: 28297
+rounds 1-28297: 261 already settled, 28036 to fetch -> curbyq.jsonl
+  200/28036  (6.3/s, ~73 min left)  {'ok': 200, 'error': 0, 'missing': 0, 'incomplete': 0}
+  400/28036  (6.5/s, ~71 min left)  {'ok': 400, 'error': 0, 'missing': 0, 'incomplete': 0}
+  600/28036  (6.6/s, ~69 min left)  {'ok': 597, 'error': 3, 'missing': 0, 'incomplete': 0}
+  ... (progress lines every 200 rounds abridged; full counts in the final line) ...
+  28000/28036  (4.9/s, ~0 min left)  {'ok': 27729, 'error': 265, 'missing': 1, 'incomplete': 5}
+  28036/28036  (4.9/s, ~0 min left)  {'ok': 27765, 'error': 265, 'missing': 1, 'incomplete': 5}
+stored output lengths (bytes: rounds): {64: 27919, 63: 107}; if leading zeros were dropped, expect about 109 at 63 bytes (1 in 256)
+
+saved 28026 randomness pulses (14,349,312 bits). Now run:
+  python database_inbox.py file curbyq.jsonl CURBy-Q          # primary (CURBY_NOTE_v1_A.txt)
+  python database_inbox.py file curbyq_64only.jsonl CURBy-Q   # sensitivity check: full-length outputs only
+PS capsule> python database_inbox.py file curbyq.jsonl CURBy-Q
+[CURBy-Q] bits 14,349,312  match rate 0.500086  z = +0.65  binomial p = 0.258  controls z = -0.03 ± 0.94  rank p = 0.229  95% limit u < 6.1e-04  (5-sigma sensitivity: sender using >= 1.3e-03 of bits)
+PS capsule> python database_inbox.py file curbyq_64only.jsonl CURBy-Q
+[CURBy-Q] bits 14,294,528  match rate 0.500087  z = +0.65  binomial p = 0.257  controls z = -0.00 ± 1.05  rank p = 0.279  95% limit u < 6.1e-04  (5-sigma sensitivity: sender using >= 1.3e-03 of bits)
+PS capsule> 
