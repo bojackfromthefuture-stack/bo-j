@@ -15,7 +15,7 @@ that as ``respond(m) -> m'``: given what arrived, what gets sent back.
   impossible (the grandfather paradox). With several, nothing in the laws
   picks one: that is a bootstrap ambiguity.
 
-* **Deutsch (1991)** (quantum-inspired, probabilistic): ``respond`` returns
+* **Deutsch (1991)** (a quantum model; here its classical special case): ``respond`` returns
   a probability distribution, and the message on the loop must be a
   *stationary distribution* ``rho = T(rho)``. One always exists, so paradoxes
   turn into mixtures (the grandfather both is and isn't killed, 50/50).

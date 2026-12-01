@@ -289,8 +289,8 @@ class TimeCapsule:
                 raise ValueError("bad field types")
             kw.update(chain_steps=m, chain_seed=_b64d(d.get("chain_seed")),
                       chain_links=tuple(_b64d(c) for c in links))
-        cap = cls(mode=mode, nonce=_b64d(d["nonce"]), ciphertext=_b64d(d["ciphertext"]),
-                  tag=_b64d(d["tag"]), sealed_at=sealed_at, note=note, **kw)
+        cap = cls(mode=mode, nonce=_b64d(d.get("nonce")), ciphertext=_b64d(d.get("ciphertext")),
+                  tag=_b64d(d.get("tag")), sealed_at=sealed_at, note=note, **kw)
         cap.validate(min_bits=min_bits)
         return cap
 

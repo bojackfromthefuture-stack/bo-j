@@ -32,7 +32,7 @@ beacon's output bits (95%, one-sided). This is the null result ordinary physics 
 first committed publicly in this repository afterwards, so run 1 is not formally pre-registered. Every later run is.
 As of 29 Nov 2026 the beacon's newest pulse was 2044989 (26 Nov, 18:08 UTC).
 
-## Run 2: CURBy-Q, Bell-test certified randomness (all rounds, November 2026)
+## Run 2: CURBy-Q, Bell-test randomness (all rounds, November 2026)
 
 Scored under [CONVENTION_v1.txt](CONVENTION_v1.txt) as fixed for this source by [CURBY_NOTE_v1.txt](CURBY_NOTE_v1.txt)
 and [CURBY_NOTE_v1_A.txt](CURBY_NOTE_v1_A.txt), both committed before any CURBy output was scored. Downloaded
@@ -48,8 +48,8 @@ and [CURBY_NOTE_v1_A.txt](CURBY_NOTE_v1_A.txt), both committed before any CURBy 
 | Round number with no pulses | 1 |
 | Total | 28,297 |
 
-Errors were rare early (about 0.3%, as CURBy reported for its first 40 days) and clustered after round ~21,000,
-giving 0.94% overall. Rounds without an output can't carry a message and are excluded, as the note fixes.
+Errors were rare early (roughly 0.2–0.3% of rounds through round ~10,000; CURBy's paper reports 0.27% of protocol runs
+failing in its first 40 days) and clustered after round ~21,000, giving 0.94% overall. Rounds without an output can't carry a message and are excluded, as the note fixes.
 
 **Short outputs (diagnostic of CURBY_NOTE_v1_A).** 107 outputs were stored as 63 bytes, none shorter. Restoring
 dropped leading zero bytes predicts 28,026/256 = 109.5 ± 10.4, so the count fits that cause (0.2σ).
@@ -58,12 +58,17 @@ dropped leading zero bytes predicts 28,026/256 = 109.5 ± 10.4, so the count fit
 |---|---|---|---|---|---|---|---|
 | Primary: all 28,026 outputs | 14,349,312 | 0.500086 | +0.65 | 0.258 | −0.03 ± 0.94 | 0.229 | < 6.1×10⁻⁴ |
 | Sensitivity: 27,919 full-length outputs only | 14,294,528 | 0.500087 | +0.65 | 0.257 | −0.00 ± 1.05 | 0.279 | < 6.1×10⁻⁴ |
-| Secondary: pooled with NIST run 1 | 20,247,552 | 0.500066 | +0.60 | 0.27 | — | — | < 5.0×10⁻⁴ |
+| Secondary: pooled with NIST run 1 | 20,247,552 | 0.500067 | +0.60 | 0.27 | — | — | < 5.0×10⁻⁴ |
 
 **Result.** Over CURBy-Q's whole archive, a sender targeting convention v1 steered fewer than 6.1×10⁻⁴ of the
-Bell-certified output bits (95%, one-sided); with NIST run 1 pooled, fewer than 5.0×10⁻⁴. Null, as ordinary physics
+output bits (95%, one-sided), which come from a loophole-free Bell test and are certified random against classical
+side information; with NIST run 1 pooled, fewer than 5.0×10⁻⁴. Null, as ordinary physics
 predicts. The two analyses agree, so restoring the 107 short outputs changed nothing. The pooled row was computed from
 the two runs' published match counts (exact counts are fixed to within a few bits by the printed rates).
+
+**Erratum to CURBY_NOTE_v1_A.txt.** Section 1 of the addendum says "about 200" rounds were downloaded before the
+first short output. The log shows 261. The addendum's hash fixes its text, so the correction is recorded here; it
+changes nothing in the rule or the analysis.
 
 ## Reproduce
 

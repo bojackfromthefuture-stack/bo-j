@@ -106,9 +106,12 @@ def test_strict_parsing():
         lambda d: d.update(chain_links=["AAAA"]),
         lambda d: d.update(nonce="not base64!"),
         lambda d: d.update(format="other"),
+        lambda d: d.pop("nonce"),
+        lambda d: d.pop("ciphertext"),
+        lambda d: d.pop("tag"),
     ]:
         x = dict(d); mutate(x)
-        with pytest.raises((ValueError, KeyError)):
+        with pytest.raises(ValueError):
             future.TimeCapsule.from_json(json.dumps(x), min_bits=0)
 
 

@@ -3,8 +3,8 @@
 Natural units: energies and momenta in MeV (c = 1).
 
 * Annihilation:   e+ e-  -> gamma gamma    (matter -> energy)
-* Breit-Wheeler:  gamma gamma -> e+ e-     (energy -> matter; first seen in
-  2021 at RHIC's STAR experiment)
+* Breit-Wheeler:  gamma gamma -> e+ e-     (energy -> matter; reported in
+  2021 by RHIC's STAR experiment with quasi-real photons, a debated case)
 * Bethe-Heitler:  gamma + nucleus -> e+ e- + nucleus (routine in every
   gamma-ray detector)
 

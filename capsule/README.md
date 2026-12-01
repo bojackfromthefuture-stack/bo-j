@@ -12,7 +12,11 @@ public archives of quantum randomness, using a convention published in advance. 
 ebdf5676ec8fa1608fd134751bccb7b1b6f61fd5c23267c75f9ffb5a4ef2374d
 ```
 
-The commit that added it gives the public timestamp. To check that the file is unchanged:
+Commit dates are set by whoever makes the commit, so they prove nothing on their own. The first timestamp GitHub itself
+records for the convention is the merge of pull request #1, on 30 Nov 2026 at 09:39 PST (the file was first committed on
+29 Nov). For CURBy, the same applies: `CURBY_NOTE_v1.txt` was merged in pull request #4 (30 Nov, 12:01 PST) and
+`CURBY_NOTE_v1_A.txt` in pull request #5 (13:13 PST), each before the CURBy download it governs. An independent timestamp
+service such as OpenTimestamps would give stronger evidence for future conventions. To check that the file is unchanged:
 
 ```sh
 sha256sum capsule/CONVENTION_v1.txt                          # Linux / macOS
@@ -40,7 +44,8 @@ python database_inbox.py file nist_chain2.jsonl "NIST-beacon-2.0/chain2"
 
 ### Second source: CURBy-Q (Bell-test randomness)
 
-CURBy-Q's 512-bit outputs are certified random by a loophole-free Bell test. [CURBY_NOTE_v1.txt](CURBY_NOTE_v1.txt)
+CURBy-Q's 512-bit outputs come from a loophole-free Bell test and are certified random against an adversary holding
+classical side information (the CURBy paper's classical-proof extractor), not quantum side information. [CURBY_NOTE_v1.txt](CURBY_NOTE_v1.txt)
 (SHA-256 `5984a5a9df0b8a42628d159863fe385467c54c67bd72bfad882d82f9a025bef7`) pins down, before any CURBy output was downloaded, how the convention applies: the pulse index is
 the CURBy-Q chain index of each `randomness` pulse, and the output is its 64-byte `randomness` field.
 [CURBY_NOTE_v1_A.txt](CURBY_NOTE_v1_A.txt) (SHA-256 `7fd48bff207ef9edd17f41a5adf019b43240fd31cf996d305485bfc8d0c3df6e`), added during the download, restores leading zero
@@ -53,7 +58,7 @@ python database_inbox.py file curbyq.jsonl CURBy-Q
 ```
 
 Results are in [RESULTS.md](RESULTS.md). Both runs are null: fewer than 7.2×10⁻⁴ of NIST's bits were steered over 8 days,
-and fewer than 6.1×10⁻⁴ of CURBy-Q's 14.3 million Bell-certified bits (5.0×10⁻⁴ pooled).
+and fewer than 6.1×10⁻⁴ of CURBy-Q's 14.3 million Bell-test bits (5.0×10⁻⁴ pooled).
 
 ## Quantum-hardware experiments (`experiments/`)
 
@@ -64,9 +69,9 @@ which is not in this repository.
 
 | File | What it does |
 |---|---|
-| `lab_null_test.py` | A/B null test on teleportation: a flag tied to the Bell outcome (test) versus two independent quantum coins (control), giving a bound on any loop effect ε |
-| `short_gap_capsule.py` | The same check with a short delay between the steps (no loop, an ε bound only) |
-| `ten_qubit_loop_experiment.py`, `run_plan_ibm.py` | 10-qubit circuit that scrambles information and measures how much comes back (spectral form factor) |
+| `lab_null_test.py` | A/B null test on teleportation: a flag tied to the Bell outcome (test) versus two independent quantum coins (control). The circuits contain no time loop; the test bounds ε, the size of a post-selection effect in one simple model we chose (presence × coupling), not every possible loop effect |
+| `short_gap_capsule.py` | The same check with a short delay between the steps. It prints the A−B difference in P(00) and in the match rate, with their errors, not a bound on ε |
+| `ten_qubit_loop_experiment.py`, `run_plan_ibm.py` | Return probability of a chaotic 4-qubit chain Bell-paired with 4 partners, which equals its spectral form factor \|Tr U\|²/d². It computes what a post-selected loop would give, using ordinary quantum mechanics; it cannot test whether nature post-selects |
 | `capsule_theory_sim.py` | Lloyd's rule and ordinary quantum mechanics compared on the capsule protocol (Deutsch's rule is in `review_checks.py`) |
 | `review_checks.py` | Independent checks: classical-copy equivalence, T1 memory error, exact binomial counts, Deutsch fixed point |
 
@@ -78,12 +83,13 @@ Tested with Python 3.13, qiskit 2.6.2, qiskit-aer 0.18.4, qiskit-ibm-runtime 0.5
 
 **ER = EPR and the wording rule.** In holographic models, entanglement is tied to spacetime geometry, and ER = EPR
 conjectures that entangled systems are joined by Einstein–Rosen bridges
-([Maldacena & Susskind 2013](https://arxiv.org/abs/1306.0533)). Those bridges carry no signals, which is what the
-null tests here check operationally. The 10-qubit circuit belongs to the same family as the 2022 traversable-wormhole
-experiment on Google's Sycamore processor ([Jafferis et al.](https://doi.org/10.1038/s41586-022-05424-3)), whose
-interpretation was disputed ([Kobrin, Schuster & Yao](https://arxiv.org/abs/2302.07897)). Its results are to be
-described as a scrambling measurement, how much information comes back, never as creating or observing a wormhole.
-This rule was set on 30 Nov 2026, before any hardware data existed.
+([Maldacena & Susskind 2013](https://arxiv.org/abs/1306.0533)). The tests here do not test ER = EPR: they test one
+specific post-selection hypothesis. The 10-qubit circuit is not a wormhole experiment either. Unlike the 2022
+traversable-wormhole experiment on Google's Sycamore processor ([Jafferis et al.](https://doi.org/10.1038/s41586-022-05424-3)),
+whose interpretation was disputed ([Kobrin, Schuster & Yao](https://arxiv.org/abs/2302.07897)), it couples nothing
+between the two halves and sends no message. Its results are to be described as a spectral form factor (return
+probability), never as scrambling, teleportation or a wormhole. This rule was set on 30 Nov 2026 and corrected the
+same day after review, before any hardware data existed.
 
 ## What a result would mean
 
