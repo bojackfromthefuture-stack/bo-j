@@ -57,7 +57,8 @@ cause and effect. Loops impose self-consistency, which quantises what can exist.
 gamma gamma, the four-momentum is conserved to rounding error at every step, and
 `sqrt(s)` (11.022 MeV in the demo) is carried unchanged. Energy becomes matter only above
 threshold, `sqrt(s) >= 2 m_e = 1.022 MeV`. The Breit-Wheeler cross-section peaks at
-0.256 sigma_T. This is the "energy -> matter" step first observed directly by STAR in 2021.
+0.256 sigma_T. STAR (2021) reported this "energy -> matter" step using quasi-real photons from ultra-peripheral
+heavy-ion collisions; whether that counts as direct observation with real photons is debated.
 
 The positron in that cycle can be read as the electron running backwards in time. The
 mathematics allows that reading, but it carries no signal. Every known route to the past

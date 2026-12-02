@@ -1,6 +1,9 @@
 """
-10-qubit laboratory version of the time-loop event (Section 7 of
-"A Hybrid Time-Loop Machine"), as a hardware-ready Qiskit circuit.
+10-qubit circuit for the time-loop event of Section 7 of "A Hybrid Time-Loop Machine",
+as a hardware-ready Qiskit circuit. It measures a return probability with ordinary quantum
+mechanics: the same number Lloyd's post-selection rule would give a loop, |Tr K|^2/d^2. It
+cannot test whether nature post-selects. The two halves are never coupled and no message is sent,
+so this is not a wormhole-teleportation experiment.
 
 Qubits
   0-3 : disordered Ising chain (the chaotic "bulk")
@@ -16,8 +19,8 @@ One run
   5. measure all 10 qubits; the run "succeeds" if all read 0
 
 Ideal success probability:  |Tr U(kt)/16|^2 * |Tr X^k / 2|^2
-  k = 1 : exactly 0                     (grandfather gate never succeeds)
-  k = 2 : spectral form factor of the chain; long-time average 1/16 (4 bits)
+  k = 1 : exactly 0, because Tr X = 0  (the "grandfather" version: a trace identity)
+  k = 2 : |Tr U(2t)|^2/16^2, the chain's spectral form factor; long-time average 1/16 (4 bits)
 
 Usage
   python ten_qubit_loop_experiment.py            # simulate (ideal, Trotter, noisy)

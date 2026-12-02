@@ -11,10 +11,10 @@ import ten_qubit_loop_experiment as T
 from qiskit import transpile
 from qiskit_aer import AerSimulator
 
-TIMES = [0.2, 0.4, 0.6, 1.0, 1.5, 2.0, 3.0, 4.0]   # keep two-qubit depth below ~200 on current devices
+TIMES = [0.2, 0.4, 0.6, 1.0, 1.5, 2.0, 3.0, 4.0]   # two-qubit gates (CZ on Heron) up to ~200: 206 at k=2, t=4
 WINDINGS = [1, 2]
 REALISATIONS = 20                                  # disorder samples: the curve's shape only appears on average
-SHOTS = 20_000                                     # ~1% absolute precision on rates of 1e-2
+SHOTS = 20_000                                     # binomial error ~7e-4 on a rate of 1e-2 (about 7% of the rate)
 
 def circuits(seed0=100):
     out = []
