@@ -49,7 +49,9 @@ histories are the ones where the past self already holds the answer.
 steer past quantum outcomes to bias public quantum-randomness archives such as the NIST beacon. There are also
 small experiments written for IBM quantum hardware, so far run only on IBM's simulated chip. Results so far: three batches of NIST pulses
 (about 9.5 days) and CURBy-Q's entire Bell-test archive (21.4 million bits in all), null, with fewer than 5.5×10⁻⁴ of
-the bits steered ([RESULTS.md](capsule/RESULTS.md)). That folder needs `numpy` and `scipy` (plus `qiskit` for the
+the bits steered ([RESULTS.md](capsule/RESULTS.md)). A second convention
+([CONVENTION_v2.txt](capsule/CONVENTION_v2.txt), SHA-256 `7dd05fe9…6a5c`) asks instead for one 16-bit header a day, so
+that a sender able to set only a few dozen bits in all could still be seen; it has not been scored yet. That folder needs `numpy` and `scipy` (plus `qiskit` for the
 hardware experiments); chronopost itself still needs nothing beyond the standard library.
 
 ## Real physics

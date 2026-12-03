@@ -51,3 +51,20 @@ def test_controls_are_fresh_salts(monkeypatch):
     monkeypatch.setattr(h.os, "urandom", lambda n: seen.append(n) or real(n))
     h.analyse(h.simulate(n_days=50), n_controls=7)
     assert seen == [16] * 7
+
+
+def test_incomplete_or_wrong_daily_file_is_refused(tmp_path):
+    import json
+    path = tmp_path / "d.jsonl"
+    (tmp_path / "d.jsonl.range").write_text(json.dumps({"first": "2024-01-01", "last": "2024-01-03"}))
+    good = [dict(rec("2024-01-01T00:00:00.000Z", b"\x00\x01"), day="2024-01-01"),
+            {"day": "2024-01-02", "noHeader": True},
+            dict(rec("2024-01-03T00:00:00.000Z", b"\x00\x03"), day="2024-01-03")]
+    h.check_complete(str(path), good)                                    # passes
+    with pytest.raises(SystemExit):
+        h.check_complete(str(path), good[:2])                            # a day missing
+    with pytest.raises(SystemExit):
+        h.check_complete(str(path), good + [good[0]])                    # a day twice
+    bad = [dict(good[0], timeStamp="2023-12-31T23:59:00.000Z")] + good[1:]
+    with pytest.raises(SystemExit):
+        h.check_complete(str(path), bad)                                 # pulse from another day

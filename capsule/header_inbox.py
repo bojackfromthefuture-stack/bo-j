@@ -10,9 +10,9 @@ Inputs are JSON-lines files with "timeStamp" and "outputValue" (512-bit hex) per
 Either file may be left out with "-".
 """
 import hashlib, json, os, sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import numpy as np
-from scipy.stats import binom, norm
+from scipy.stats import binom
 
 SALT2 = "ENTANGLEMENT-TIME-CAPSULE/v2"
 BITS = 16
@@ -86,8 +86,7 @@ def analyse(by_source, n_controls=200):
 
 def report(r):
     for source, K, M, N, p, z in r["rows"]:
-        first = f" (days {N:,})"
-        print(f"[{source}]{first}: full matches K = {K}  (chance expects {N * P_HDR:.3f}, p = {p:.3g});  "
+        print(f"[{source}] headers N = {N:,}: full matches K = {K}  (chance expects {N * P_HDR:.3f}, p = {p:.3g});  "
               f"header bits z = {z:+.2f}")
     lvl = "5-sigma CANDIDATE (replicate first)" if r["p"] <= 2.87e-7 else \
           "3-sigma evidence (test later days)" if r["p"] <= 1.35e-3 else "null"
@@ -102,6 +101,26 @@ def load(path):
         return []
     with open(path) as f:
         return [json.loads(l) for l in f if l.strip()]
+
+
+def check_complete(path, records):
+    """A daily file from fetch_daily_nist.py must hold every day of its saved range, each once."""
+    rng = path + ".range"
+    if not os.path.exists(rng):
+        sys.exit(f"{path}: no {rng} next to it, so it cannot be checked as complete. Use fetch_daily_nist.py's file.")
+    with open(rng) as f:
+        r = json.load(f)
+    days = [x["day"] for x in records]
+    d0, d1 = date.fromisoformat(r["first"]), date.fromisoformat(r["last"])
+    want = {(d0 + timedelta(days=i)).isoformat() for i in range((d1 - d0).days + 1)}
+    if len(days) != len(set(days)):
+        sys.exit(f"{path}: some days appear twice; do not score it, report this.")
+    if set(days) != want:
+        sys.exit(f"{path}: {len(want - set(days))} days of {r['first']}..{r['last']} are missing. "
+                 f"Run fetch_daily_nist.py again (same command) before scoring.")
+    for x in records:
+        if not x.get("noHeader") and not x["timeStamp"].startswith(x["day"]):
+            sys.exit(f"{path}: the pulse saved for {x['day']} is from {x['timeStamp']}; do not score it, report this.")
 
 
 def simulate(n_days=3300, filled=0, seed=1):
@@ -123,6 +142,7 @@ if __name__ == "__main__":
         nist, curby = load(sys.argv[2]), load(sys.argv[3])
         by = {}
         if nist:
+            check_complete(sys.argv[2], nist)
             by["NIST-beacon-2.0"] = daily_headers(nist)
         if curby:
             by["CURBy-Q"] = daily_headers(curby)
