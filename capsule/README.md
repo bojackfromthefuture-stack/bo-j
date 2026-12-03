@@ -59,8 +59,9 @@ python fetch_curby.py                                  # all rounds from the Twi
 python database_inbox.py file curbyq.jsonl CURBy-Q
 ```
 
-Results are in [RESULTS.md](RESULTS.md). Both runs are null: fewer than 7.2×10⁻⁴ of NIST's bits were steered over 8 days,
-and fewer than 6.1×10⁻⁴ of CURBy-Q's 14.3 million Bell-test bits (5.0×10⁻⁴ pooled).
+Results are in [RESULTS.md](RESULTS.md). All three runs are null: NIST's beacon over three batches (about 9.5 days,
+7.0 million bits, fewer than 8.6×10⁻⁴ steered) and CURBy-Q's 14.3 million Bell-test bits (fewer than 6.1×10⁻⁴). Across
+all 21.4 million bits, fewer than 5.5×10⁻⁴ were steered (95%).
 
 ## Quantum-hardware experiments (`experiments/`)
 

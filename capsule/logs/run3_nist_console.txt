@@ -1,0 +1,21 @@
+Run 3 console output (NIST chain 2, batch 3), copied from the operator's terminal (Windows PowerShell), 2-3 Dec 2026 (PST).
+The local folder path is shortened to "capsule" and progress lines are abridged; everything else is verbatim.
+
+== First attempt (stopped with Ctrl-C after about 680 pulses; the range was fixed by its first line) ==
+PS capsule> python fetch_beacon.py --first 2044990 --out batch3.jsonl
+chain 2, pulses 2044990-2047185: 0 already saved, 2196 to fetch -> batch3.jsonl
+  100/2196  (0.4/s, ~99 min left, 0 gaps)
+  ...
+  600/2196  (0.5/s, ~55 min left, 0 gaps)
+  (Ctrl-C)
+
+== Resumed with the same range ==
+PS capsule> python fetch_beacon.py --first 2044990 --last 2047185 --out batch3.jsonl
+chain 2, pulses 2044990-2047185: 682 already saved, 1514 to fetch -> batch3.jsonl
+  100/1514  (0.7/s, ~35 min left, 0 gaps)
+  ...
+  1514/1514  (0.8/s, ~0 min left, 0 gaps)
+
+== Scored once ==
+PS capsule> python database_inbox.py file batch3.jsonl "NIST-beacon-2.0/chain2"
+[NIST-beacon-2.0/chain2] bits 1,124,352  match rate 0.500629  z = +1.33  binomial p = 0.0913  controls z = -0.00 ± 1.10  rank p = 0.134  95% limit u < 2.8e-03  (5-sigma sensitivity: sender using >= 4.7e-03 of bits)
