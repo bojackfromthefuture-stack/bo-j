@@ -89,7 +89,8 @@ Tested with Python 3.13, qiskit 2.6.2, qiskit-aer 0.18.4, qiskit-ibm-runtime 0.5
 IBM hardware and how they are analysed, before any hardware data exist. It replaced
 [HARDWARE_PLAN_v2.txt](HARDWARE_PLAN_v2.txt) (SHA-256 `b8dd81d15ce92ed6a670b2ff6a8a3b2fe1f0757923b0e84ba8153dd856004a72`), which had replaced
 [HARDWARE_PLAN_v1.txt](HARDWARE_PLAN_v1.txt) (SHA-256 `9f35f25c33b7cdcbb3120b2ebe878578e55efffecbc171f7e2a6fd19b2be14dd`), all on 2 Dec 2026 and all before any hardware run;
-section 9 of v2 and of v3 lists what changed.
+section 9 of v2 and of v3 lists what changed. [HARDWARE_PLAN_v3_A.txt](HARDWARE_PLAN_v3_A.txt)
+(SHA-256 `2ef3a5ff05a3718eb68c89b028acd80e8e0e7f4eb5f7d086d3b87d71cbd2dae9`), added on 3 Dec after review, clarifies three points of v3 without changing it.
 
 The tests are spread over three 28-day windows, one test per window:
 
@@ -107,10 +108,13 @@ these fail:
   30 s used in the current window, and the tests before it in the schedule have run;
 - the projected chip time, from a cost measured on the same real chip and multiplied by 1.5, is under 300 s (half the
   free 10 minutes, whatever extra free time IBM may grant) and under the free time left minus 60 s;
-- every circuit of the test sits on the same physical qubits, and arms A and B compile to the same gates;
+- every circuit of the job sits on the same physical qubits, and arms A and B compile to the same gate counts (each
+  job is placed against that day's calibration, so the two short-gap parts will usually use different qubits);
 - you type `YES` after seeing the chip, the shots and the projected time.
 
-Every job also carries `max_execution_time`, so IBM itself stops it at its cap (15 s for a cost check).
+Every job also carries `max_execution_time`, so IBM itself stops it at its cap (15 s for a cost check). If the runner
+is interrupted while a test job is waiting, the job still runs on IBM: `python run_hardware.py retrieve JOB_ID` fetches
+its result later without sending anything, and the data count as that window's test.
 
 One-time setup: on IBM Quantum Platform, create an Open Plan instance (us-east) and copy your API key and the
 instance's CRN, then run in Python (the key stays on your computer):

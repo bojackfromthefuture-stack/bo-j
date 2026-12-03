@@ -48,9 +48,9 @@ def main():
             if given is not None and given != saved[k]:
                 sys.exit(f"{out} was started with {k} = {saved[k]}, not {given}. Use a new --out for a different range.")
         a.chain, a.first, a.last = saved["chain"], saved["first"], saved["last"]
-    elif os.path.exists(out) and a.last is None:
-        sys.exit(f"{out} already has pulses but no saved range. Give --last explicitly (the last pulse of the first\n"
-                 f"run, from its first output line) so the batch does not grow to newer pulses.")
+    elif os.path.exists(out) and (a.first is None or a.last is None):
+        sys.exit(f"{out} already has pulses but no saved range. Give both --first and --last explicitly (from the\n"
+                 f"first output line of the first run, 'pulses FIRST-LAST'), so the batch keeps its original range.")
     else:
         a.chain = a.chain or 2
         if a.last is None:

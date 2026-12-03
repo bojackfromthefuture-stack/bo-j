@@ -3,6 +3,7 @@ import sys, types
 import pytest
 for _m in ("qiskit", "qiskit_aer", "qiskit_ibm_runtime"):   # the capsule experiments need these; chronopost does not
     pytest.importorskip(_m)
+REAL_RUNTIME = sys.modules["qiskit_ibm_runtime"]
 import run_hardware as RH  # noqa: E402
 
 
@@ -91,9 +92,9 @@ def test_job_refused_above_limit(tmp_path, monkeypatch):
     monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
     args = types.SimpleNamespace(fake=False)
     with pytest.raises(SystemExit, match="above the limit"):
-        RH.run_test(args, None, _usage(600, 2), "null", "X", [], est=301)     # over the 300 s ceiling
+        RH.run_test(args, None, _usage(600, 2), "null", "X", [], est=301, meta={})     # over the 300 s ceiling
     with pytest.raises(SystemExit, match="above the limit"):
-        RH.run_test(args, None, _usage(100, 2), "null", "X", [], est=50)      # over 100 - 60 margin
+        RH.run_test(args, None, _usage(100, 2), "null", "X", [], est=50, meta={})      # over 100 - 60 margin
 
 
 def test_one_test_per_window(tmp_path, monkeypatch):
@@ -150,3 +151,49 @@ def test_rehearsal_cost_never_used_for_real_run(tmp_path, monkeypatch):
     (tmp_path / "cost.json").write_text(json.dumps({"fake": False, "measured": True, "per_shot_seconds": 3e-4,
                                                      "backend": "ibm_x", "job_id": "y"}))
     assert RH.load_cost(types.SimpleNamespace(fake=False))["backend"] == "ibm_x"
+
+
+def test_pub_order_matches_sent_pubs():
+    assert RH.pub_order("null", None, 30_000) == [(None, "A"), (None, "B")] * 3
+    order = RH.pub_order("shortgap", 1, 20_000)
+    assert order == [(0, "A"), (0, "B"), (0, "A"), (0, "B"), (300, "A"), (300, "B"), (300, "A"), (300, "B")]
+
+
+def test_retrieve_refuses_unknown_or_finished_jobs(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    args = types.SimpleNamespace(fake=False, file="job-x", instance=None)
+    with pytest.raises(SystemExit, match="not a test job"):
+        RH.mode_retrieve(args)
+    (tmp_path / "ledger.jsonl").write_text(
+        json.dumps({"kind": "null", "status": "sent", "job_id": "job-x", "meta": {}, "utc": "2026-12-03T00:00:00+00:00"}) + "\n" +
+        json.dumps({"kind": "null", "status": "done", "job_id": "job-x", "utc": "2026-12-03T00:10:00+00:00"}) + "\n")
+    with pytest.raises(SystemExit, match="already recorded"):
+        RH.mode_retrieve(args)
+
+
+def test_retrieve_rebuilds_the_record(tmp_path, monkeypatch):
+    """A sent-but-unfinished null job is fetched and analysed exactly as an uninterrupted run would be."""
+    import json
+    from qiskit_ibm_runtime.fake_provider import FakeTorino
+    import lab_null_test as N
+    monkeypatch.setitem(sys.modules, "qiskit_ibm_runtime", REAL_RUNTIME)   # this test needs the real sampler
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    backend = FakeTorino()
+    (ca, cb), q = RH.compile_same_layout(backend, [N.build("A"), N.build("B")])
+    pubs, _ = RH.interleaved_pubs(ca, cb, 20_000)
+    local_job = RH.sampler_for(backend, 60).run(pubs)                 # local simulator job, stands in for IBM's
+    meta = dict(per_arm=20_000, qubits=q, cost_job_id="c", instance={"plan": "Open"}, cap=60, projected=50,
+                backend="fake_torino", two_qubit_gates={"A": 2, "B": 2})
+    (tmp_path / "ledger.jsonl").write_text(json.dumps({"kind": "null", "status": "sent", "job_id": "job-y", "meta": meta,
+                                                       "utc": "2026-12-03T00:00:00+00:00"}) + "\n")
+
+    class Svc:
+        def job(self, job_id): return local_job
+    monkeypatch.setattr(RH, "connect", lambda instance=None: (Svc(), {"plan": "Open"}))
+    monkeypatch.setattr(RH, "job_seconds", lambda job, wait=True: 12.0)
+    rec = RH.mode_retrieve(types.SimpleNamespace(fake=False, file="job-y", instance=None)) or json.loads(
+        next(tmp_path.glob("null_*.json")).read_text())
+    assert sum(sum(p["counts"].values()) for p in rec["pubs"]) == 40_000
+    assert [p["arm"] for p in rec["pubs"]] == ["A", "B", "A", "B"]
+    assert any(json.loads(l)["status"] == "done" for l in (tmp_path / "ledger.jsonl").read_text().splitlines())
