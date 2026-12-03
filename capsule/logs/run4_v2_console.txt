@@ -1,0 +1,47 @@
+Run 4 console output (convention v2, daily 16-bit headers), copied from the operator's terminal (Windows PowerShell),
+3 Dec 2026 (PST), after CONVENTION_v2.txt was merged (pull request #13, 12:54 UTC). The local folder paths are shortened
+to "capsule"; everything else is verbatim. A first scoring attempt stopped with FileNotFoundError while loading the CURBy
+file, before any header was compared, and printed nothing else; it was rerun with the full path to run 2's file.
+
+PS capsule> python fetch_daily_nist.py
+days 2018-07-23 to 2026-12-02: 0 already saved, 3055 to fetch -> nist_daily.jsonl
+  100/3055  (0.8/s, ~59 min left, 2 days without a header)
+  200/3055  (0.7/s, ~72 min left, 34 days without a header)
+  300/3055  (0.7/s, ~63 min left, 36 days without a header)
+  400/3055  (0.8/s, ~57 min left, 36 days without a header)
+  500/3055  (0.8/s, ~54 min left, 38 days without a header)
+  600/3055  (0.8/s, ~50 min left, 38 days without a header)
+  700/3055  (0.8/s, ~49 min left, 38 days without a header)
+  800/3055  (0.8/s, ~48 min left, 38 days without a header)
+  900/3055  (0.8/s, ~46 min left, 60 days without a header)
+  1000/3055  (0.8/s, ~45 min left, 60 days without a header)
+  1100/3055  (0.7/s, ~44 min left, 60 days without a header)
+  1200/3055  (0.7/s, ~42 min left, 76 days without a header)
+  1300/3055  (0.7/s, ~40 min left, 81 days without a header)
+  1400/3055  (0.7/s, ~39 min left, 128 days without a header)
+  1500/3055  (0.7/s, ~36 min left, 228 days without a header)
+  1600/3055  (0.7/s, ~36 min left, 260 days without a header)
+  1700/3055  (0.7/s, ~34 min left, 262 days without a header)
+  1800/3055  (0.7/s, ~31 min left, 274 days without a header)
+  1900/3055  (0.7/s, ~29 min left, 274 days without a header)
+  2000/3055  (0.7/s, ~26 min left, 275 days without a header)
+  2100/3055  (0.7/s, ~24 min left, 275 days without a header)
+  2200/3055  (0.7/s, ~21 min left, 275 days without a header)
+  2300/3055  (0.7/s, ~18 min left, 275 days without a header)
+  2400/3055  (0.7/s, ~16 min left, 275 days without a header)
+  2500/3055  (0.7/s, ~14 min left, 280 days without a header)
+  2600/3055  (0.7/s, ~11 min left, 280 days without a header)
+  2700/3055  (0.7/s, ~9 min left, 322 days without a header)
+  2800/3055  (0.7/s, ~6 min left, 322 days without a header)
+  2900/3055  (0.7/s, ~4 min left, 332 days without a header)
+  3000/3055  (0.7/s, ~1 min left, 334 days without a header)
+  3055/3055  (0.7/s, ~0 min left, 338 days without a header)
+
+all 3,055 days saved. When CONVENTION_v2.txt is merged on GitHub, score once with:
+  python header_inbox.py score nist_daily.jsonl curbyq.jsonl
+
+PS capsule> python header_inbox.py score nist_daily.jsonl "capsule (run 2 copy)\curbyq.jsonl."
+[NIST-beacon-2.0] headers N = 2,717: full matches K = 0  (chance expects 0.041, p = 1);  header bits z = -0.33
+[CURBy-Q] headers N = 281: full matches K = 0  (chance expects 0.004, p = 1);  header bits z = -0.45
+[both] headers N = 2,998: K = 0 full matches (chance expects 0.046), p = 1 -> null
+       header bits z = -0.45;  controls: K mean 0.050, share >= real 1.000;  z +0.04 ± 0.98, share >= real 0.677

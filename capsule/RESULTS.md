@@ -95,6 +95,32 @@ new batch's z is positive, as here: the NIST limit is now 8.6×10⁻⁴, against
 ordinary scatter, not a signal. Pooled rows were computed from the published match rates, which fix the match counts
 to within a few bits. The control rank p of 0.134 is 27/201.
 
+## Run 4: daily 16-bit headers, convention v2 (December 2026)
+
+**Fixed before scoring.** [CONVENTION_v2.txt](CONVENTION_v2.txt) (SHA-256 `7dd05fe9…6a5c`) was merged on GitHub at
+12:54 UTC on 3 Dec 2026 (pull request #13). The NIST daily download and the single scoring run were made afterwards,
+about 14:20 UTC the same day. The CURBy-Q headers come from the run 2 file (`curbyq.jsonl`), which was not changed.
+
+**Data.** NIST Beacon 2.0: one lookup at 00:00 UTC for each of the 3,055 days from 23 Jul 2018 to 2 Dec 2026, none
+failed. 2,717 days have a header; on 338 the beacon had no pulse that day (the chain 1 to chain 2 gap of Apr–Sep 2022,
+the 2018–19 and Oct–Nov 2025 shutdowns, shorter outages), the same counts an independent audit found. CURBy-Q: 281 days
+with a randomness pulse, also as the audit found. Console output: [logs/run4_v2_console.txt](logs/run4_v2_console.txt).
+
+| Source | Headers (days) | Exact matches K | Chance expects | Exact p | Header-bit z | 95% limit on steered header bits |
+|---|---|---|---|---|---|---|
+| NIST Beacon 2.0 | 2,717 | 0 | 0.041 | 1 | −0.33 | < 7.9×10⁻³ (343 of 43,472 bits) |
+| CURBy-Q | 281 | 0 | 0.004 | 1 | −0.45 | < 2.5×10⁻² (110 of 4,496 bits) |
+| Both | 2,998 | 0 | 0.046 | 1 | −0.45 | < 7.5×10⁻³ (360 of 47,968 bits) |
+
+200 fresh control salts gave a mean K of 0.050 (chance: 0.046) and header-bit z of +0.04 ± 0.98, so the test behaves
+as it should on these data; 68% of controls scored a z at least as high as the real one.
+
+**Result.** Null. No header in 2,998 days equals its target. A sender who set headers outright on some days would
+have produced at least that many exact matches, so none was set in any day scored. A sender who succeeds only on some
+attempts is limited to less than 1.0×10⁻³ of days (fewer than 3 expected headers, 95%, one-sided), and a sender setting
+only some bits of the headers to fewer than 7.5×10⁻³ of them. Limits are one-sided: (max(z,0)+1.645)/√(header bits)
+and −ln(0.05)/N for the share of days.
+
 ## Reproduce
 
 ```sh
@@ -114,4 +140,18 @@ Run 2 (the CURBy archive is fixed, so the outputs reproduce exactly):
 python fetch_curby.py
 python database_inbox.py file curbyq.jsonl CURBy-Q
 python database_inbox.py file curbyq_64only.jsonl CURBy-Q
+```
+
+Run 3 (the range is fixed, so the outputs reproduce exactly):
+
+```sh
+python fetch_beacon.py --first 2044990 --last 2047185 --out batch3.jsonl
+python database_inbox.py file batch3.jsonl "NIST-beacon-2.0/chain2"
+```
+
+Run 4 (past days do not change; the CURBy-Q file is run 2's):
+
+```sh
+python fetch_daily_nist.py --last 2026-12-02
+python header_inbox.py score nist_daily.jsonl curbyq.jsonl
 ```
