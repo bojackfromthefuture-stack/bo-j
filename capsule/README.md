@@ -84,6 +84,21 @@ python fetch_daily_nist.py --last 2026-12-02                  # one pulse per UT
 python header_inbox.py score nist_daily.jsonl curbyq.jsonl    # curbyq.jsonl is run 2's file
 ```
 
+### Forward batches (from 3 Dec 2026)
+
+[SCHEDULE_v2.txt](SCHEDULE_v2.txt) (SHA-256 `766dc6c2517cf49cd0ea24ba69a1b199d5e87673901d047a56660f8705eae6c1`) fixes how later days are scored under v2, so that any
+result can be tested on days that did not exist when the rule was written. Batch F1 is 3 Dec 2026 to 28 Feb 2027; after
+that, one batch per season (March–May, June–August, September–November, December–February). Each is scored once, after
+its last day ends (UTC), in order; F1 to F4 are scored whatever they show. Each report gives the batch alone and all v2
+days pooled. With about 90 days a batch, one exact match is about 3σ, two p ≈ 9×10⁻⁷, three p ≈ 4×10⁻¹⁰.
+[v2_scored.json](v2_scored.json) records what has been scored, and the scorer refuses a batch that is early, out of
+order, or already scored.
+
+```sh
+python fetch_daily_nist.py --batch F1                    # from 1 Mar 2027 (UTC); about 90 requests
+python header_inbox.py batch F1 nist_F1.jsonl -          # once; "-" while CURBy-Q publishes nothing new
+```
+
 Results are in [RESULTS.md](RESULTS.md). All four runs are null. Under v1: NIST's beacon over three batches (about 9.5
 days, 7.0 million bits, fewer than 8.6×10⁻⁴ steered) and CURBy-Q's 14.3 million Bell-test bits (fewer than 6.1×10⁻⁴);
 across all 21.4 million bits, fewer than 5.5×10⁻⁴ were steered (95%). Under v2: no exact header in 2,998 days, and fewer

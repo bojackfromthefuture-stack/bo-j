@@ -2,12 +2,14 @@
 Score daily 16-bit headers under CONVENTION_v2.txt.
 
   python header_inbox.py simulate                                   # check the statistics on synthetic headers
-  python header_inbox.py score nist_daily.jsonl curbyq.jsonl        # the real test (score once)
+  python header_inbox.py score nist_daily.jsonl curbyq.jsonl        # run 4: every day to 2 Dec 2026 (done)
+  python header_inbox.py batch F1 nist_F1.jsonl -                   # a forward batch (SCHEDULE_v2.txt), once
 
 Inputs are JSON-lines files with "timeStamp" and "outputValue" (512-bit hex) per record:
   nist_daily.jsonl   from fetch_daily_nist.py: one pulse per day (records with "noHeader" are skipped)
   curbyq.jsonl       from fetch_curby.py: every CURBy-Q randomness pulse; the earliest of each UTC day is used
-Either file may be left out with "-".
+Either file may be left out with "-". A batch is scored only after its last day has ended (UTC), only in order, and
+only once: v2_scored.json (in the repository) lists what has been scored, and a local NIST_FILE.scored marks it here.
 """
 import hashlib, json, os, sys
 from datetime import date, datetime, timedelta, timezone
@@ -123,6 +125,66 @@ def check_complete(path, records):
             sys.exit(f"{path}: the pulse saved for {x['day']} is from {x['timeStamp']}; do not score it, report this.")
 
 
+RECORD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "v2_scored.json")
+
+
+def batch_range(name):
+    """(first, last) days of forward batch F1, F2, ... (SCHEDULE_v2.txt, section 2)."""
+    if not (name[:1] == "F" and name[1:].isdigit() and int(name[1:]) >= 1):
+        raise ValueError(f"batch names are F1, F2, ...; got {name!r}")
+    k = int(name[1:])
+    if k == 1:
+        return date(2026, 12, 3), date(2027, 2, 28)
+    m = 2027 * 12 + 2 + 3 * (k - 2)                 # months counted from year 0; 2027*12+2 is March 2027
+    first = date(m // 12, m % 12 + 1, 1)
+    m += 3
+    return first, date(m // 12, m % 12 + 1, 1) - timedelta(days=1)
+
+
+def in_range(headers, first, last):
+    return {d: h for d, h in headers.items() if first.isoformat() <= d <= last.isoformat()}
+
+
+def score_batch(name, nist_path, curby_path, today=None, record_path=RECORD):
+    first, last = batch_range(name)
+    today = today or datetime.now(timezone.utc).date()
+    if today <= last:
+        sys.exit(f"{name} runs {first} to {last}; it can be scored only after {last} has ended (UTC).")
+    with open(record_path) as f:
+        rec = json.load(f)
+    done = [b["batch"] for b in rec["batches"]]
+    if name in done:
+        sys.exit(f"{name} has already been scored (v2_scored.json). A batch is scored once.")
+    if name != f"F{len(done) + 1}":
+        sys.exit(f"batches are scored in order; the next one is F{len(done) + 1}.")
+    if os.path.exists(nist_path + ".scored"):
+        sys.exit(f"{nist_path}.scored exists: this file was already scored here. A batch is scored once.")
+    nist = load(nist_path)
+    check_complete(nist_path, nist)
+    with open(nist_path + ".range") as f:
+        r = json.load(f)
+    if (r["first"], r["last"]) != (first.isoformat(), last.isoformat()):
+        sys.exit(f"{nist_path} covers {r['first']}..{r['last']}, but {name} is {first}..{last}. Download it with:\n"
+                 f"  python fetch_daily_nist.py --first {first} --last {last} --out nist_{name}.jsonl")
+    by = {"NIST-beacon-2.0": daily_headers(nist)}
+    curby = in_range(daily_headers(load(curby_path)), first, last) if curby_path != "-" else {}
+    if curby:
+        by["CURBy-Q"] = curby
+    with open(nist_path + ".scored", "w") as f:
+        f.write(datetime.now(timezone.utc).isoformat() + "\n")
+    print(f"=== {name}: {first} to {last} (forward batch {len(done) + 1}, SCHEDULE_v2.txt)")
+    res = analyse(by)
+    report(res)
+    N = rec["run4"]["N"] + sum(b["N"] for b in rec["batches"]) + res["N"]
+    K = rec["run4"]["K"] + sum(b["K"] for b in rec["batches"]) + res["K"]
+    p = binom.sf(K - 1, N, P_HDR) if K > 0 else 1.0
+    print(f"=== all v2 days scored so far (run 4 and F1..{name}): N = {N:,}, K = {K}, "
+          f"chance expects {N * P_HDR:.3f}, p = {p:.3g}")
+    print("for v2_scored.json: " + json.dumps({"batch": name, "first": first.isoformat(), "last": last.isoformat(),
+                                               "N": res["N"], "K": int(res["K"])}))
+    return res
+
+
 def simulate(n_days=3300, filled=0, seed=1):
     rng = np.random.default_rng(seed)
     days = [f"day{i:05d}" for i in range(n_days)]
@@ -147,5 +209,7 @@ if __name__ == "__main__":
         if curby:
             by["CURBy-Q"] = daily_headers(curby)
         report(analyse(by))
+    elif mode == "batch" and len(sys.argv) == 5:
+        score_batch(sys.argv[2], sys.argv[3], sys.argv[4])
     else:
         sys.exit(__doc__)

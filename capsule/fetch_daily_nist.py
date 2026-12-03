@@ -3,6 +3,7 @@ Download the NIST Beacon 2.0 header pulse of every UTC day (CONVENTION_v2.txt, s
 
   python fetch_daily_nist.py                     # every day from 2018-07-23 to yesterday (UTC); ~3,000 requests
   python fetch_daily_nist.py --first 2024-01-01 --last 2024-12-31
+  python fetch_daily_nist.py --batch F1          # a forward batch of SCHEDULE_v2.txt -> nist_F1.jsonl
 
 For each day D it asks the beacon for the pulse at D 00:00:00 UTC (the pulse then, or the next one). If that
 pulse is not on day D (an outage), the day is saved as having no header, with the time the beacon returned. No other
@@ -36,10 +37,20 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--first", help="first UTC day, YYYY-MM-DD (default 2018-07-23, Beacon 2.0's first pulse)")
     ap.add_argument("--last", help="last UTC day, YYYY-MM-DD (default yesterday, UTC)")
-    ap.add_argument("--out", default="nist_daily.jsonl")
+    ap.add_argument("--batch", help="forward batch F1, F2, ... (SCHEDULE_v2.txt): sets --first, --last and --out")
+    ap.add_argument("--out")
     ap.add_argument("--base-url", default="https://beacon.nist.gov/beacon/2.0")
     ap.add_argument("--delay", type=float, default=0.2, help="seconds between requests (be polite)")
     a = ap.parse_args()
+    if a.batch:
+        from header_inbox import batch_range
+        first, last = (d.isoformat() for d in batch_range(a.batch))
+        if (a.first or first) != first or (a.last or last) != last:
+            sys.exit(f"{a.batch} is {first} to {last}; leave out --first and --last.")
+        if date.fromisoformat(last) >= datetime.now(timezone.utc).date():
+            sys.exit(f"{a.batch} ends {last}; download it after that day has ended (UTC).")
+        a.first, a.last, a.out = first, last, a.out or f"nist_{a.batch}.jsonl"
+    a.out = a.out or "nist_daily.jsonl"
 
     range_path = a.out + ".range"
     if os.path.exists(range_path):
