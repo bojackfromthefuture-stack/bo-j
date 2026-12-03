@@ -14,9 +14,10 @@
    in the (t1, t2) plane has a timelike tangent everywhere: it is a closed
    timelike curve that needs no exotic matter at all. With one time
    dimension in flat spacetime, no closed curve can stay timelike, because t
-   would have to rise all the way round. Curved spacetime can still close one
-   (the wormhole time machine in ``chronopost.physics.wormhole`` does). This is the geometric reason physics with two times
-   loses causality and predictability (Tegmark 1997).
+   would have to rise all the way round. This is the geometric reason physics
+   with two times loses causality and predictability (Tegmark 1997). Curved
+   spacetime can still close a timelike curve with one time dimension (the
+   wormhole time machine in ``chronopost.physics.wormhole`` does).
 """
 
 from __future__ import annotations

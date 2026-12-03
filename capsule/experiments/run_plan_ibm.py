@@ -2,7 +2,10 @@
 Run plan for the 10-qubit time-loop experiment on an IBM Heron-class device.
 
   python run_plan_ibm.py            # transpile to a device model, predict signal, print shot budget
-  python run_plan_ibm.py --submit   # same circuits, submitted with IBM Runtime (needs an account)
+
+There is deliberately no way to submit these circuits from here. The full plan (320 circuits x 20,000 shots,
+about 6.4 million shots) would use far more than the free Open Plan allows; a hardware run of this experiment
+needs its own pre-registered plan and must go through run_hardware.py's safeguards.
 
 Uses ten_qubit_loop_experiment.py (same folder).
 """
@@ -32,11 +35,8 @@ if __name__ == "__main__":
     from qiskit_ibm_runtime.fake_provider import FakeTorino
     qcs = circuits()
     if "--submit" in sys.argv:
-        from qiskit_ibm_runtime import QiskitRuntimeService, SamplerV2
-        svc = QiskitRuntimeService(); backend = svc.least_busy(operational=True, simulator=False, min_num_qubits=10)
-        tq = transpile(qcs, backend, optimization_level=3)
-        job = SamplerV2(mode=backend).run(tq, shots=SHOTS)
-        print("submitted", job.job_id(), "to", backend.name)
+        sys.exit("Not available: this would send ~6.4 million shots with no cost safeguards. The 10-qubit hardware\n"
+                 "run needs its own pre-registered plan and run_hardware.py's checks; nothing was sent.")
     else:
         backend = FakeTorino(); sim = AerSimulator.from_backend(backend)
         print(f"{len(qcs)} circuits x {SHOTS} shots = {len(qcs)*SHOTS:.1e} shots")

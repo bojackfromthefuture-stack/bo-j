@@ -6,7 +6,7 @@ cannot test whether nature post-selects. The two halves are never coupled and no
 so this is not a wormhole-teleportation experiment.
 
 Qubits
-  0-3 : disordered Ising chain (the chaotic "bulk")
+  0-3 : disordered Ising chain (chaotic)
   4-7 : partners, Bell-paired with the chain  (infinite-temperature thermofield double)
   8   : description qubit
   9   : its partner

@@ -1,7 +1,8 @@
 """Checks that run_hardware.py's money safeguards stop before anything is sent.  python -m pytest test_run_hardware.py"""
 import sys, types
 import pytest
-pytest.importorskip("qiskit")            # the capsule experiments need qiskit; chronopost does not
+for _m in ("qiskit", "qiskit_aer", "qiskit_ibm_runtime"):   # the capsule experiments need these; chronopost does not
+    pytest.importorskip(_m)
 import run_hardware as RH  # noqa: E402
 
 
@@ -49,14 +50,14 @@ def test_account_without_instance_is_refused():
 def test_paid_instance_is_refused():
     FakeQRS.account_instance = "crn:paid"
     FakeQRS.instance_list = [{"crn": "crn:paid", "name": "mine", "plan": "Pay-As-You-Go", "pricing_type": "paid"}]
-    with pytest.raises(SystemExit, match="not on the free Open Plan"):
+    with pytest.raises(SystemExit, match="not confirmed as the free Open Plan"):
         RH.connect()
 
 
 def test_open_named_but_paid_pricing_is_refused():
     FakeQRS.account_instance = "crn:x"
     FakeQRS.instance_list = [{"crn": "crn:x", "name": "x", "plan": "Open", "pricing_type": "paid"}]
-    with pytest.raises(SystemExit, match="not on the free Open Plan"):
+    with pytest.raises(SystemExit, match="not confirmed as the free Open Plan"):
         RH.connect()
 
 
@@ -85,3 +86,23 @@ def test_job_refused_when_projection_exceeds_remaining(monkeypatch):
     args = types.SimpleNamespace(fake=True)
     with pytest.raises(SystemExit, match="exceeds the free time left"):
         RH.run_job(args, None, S(), "X", [], est=50)    # 50 > 100 - 60 margin
+
+
+@pytest.mark.parametrize("pricing", ["paygo", "trial", "subscription", "unknown", ""])
+def test_only_free_pricing_passes(pricing):
+    FakeQRS.account_instance = "crn:y"
+    FakeQRS.instance_list = [{"crn": "crn:y", "name": "y", "plan": "Open", "pricing_type": pricing}]
+    with pytest.raises(SystemExit, match="not confirmed as the free Open Plan"):
+        RH.connect()
+
+
+def test_rehearsal_cost_never_used_for_real_run(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    (tmp_path / "cost.json").write_text(json.dumps({"fake": True, "measured": False, "per_shot_seconds": 4e-4,
+                                                     "backend": "fake_torino", "job_id": "x"}))
+    with pytest.raises(SystemExit, match="not a measurement from a real chip"):
+        RH.load_cost(types.SimpleNamespace(fake=False))
+    (tmp_path / "cost.json").write_text(json.dumps({"fake": False, "measured": True, "per_shot_seconds": 3e-4,
+                                                     "backend": "ibm_x", "job_id": "y"}))
+    assert RH.load_cost(types.SimpleNamespace(fake=False))["backend"] == "ibm_x"
