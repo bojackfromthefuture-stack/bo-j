@@ -1,0 +1,131 @@
+"""
+Score daily 16-bit headers under CONVENTION_v2.txt.
+
+  python header_inbox.py simulate                                   # check the statistics on synthetic headers
+  python header_inbox.py score nist_daily.jsonl curbyq.jsonl        # the real test (score once)
+
+Inputs are JSON-lines files with "timeStamp" and "outputValue" (512-bit hex) per record:
+  nist_daily.jsonl   from fetch_daily_nist.py: one pulse per day (records with "noHeader" are skipped)
+  curbyq.jsonl       from fetch_curby.py: every CURBy-Q randomness pulse; the earliest of each UTC day is used
+Either file may be left out with "-".
+"""
+import hashlib, json, os, sys
+from datetime import datetime, timezone
+import numpy as np
+from scipy.stats import binom, norm
+
+SALT2 = "ENTANGLEMENT-TIME-CAPSULE/v2"
+BITS = 16
+P_HDR = 2.0 ** -BITS
+SOURCES = ("NIST-beacon-2.0", "CURBy-Q")
+
+
+def target(source, day, salt=SALT2):
+    h = hashlib.sha512(f"{salt}|{source}|{day}".encode("utf-8")).digest()
+    return int.from_bytes(h[:2], "big")
+
+
+def header(hexvalue):
+    raw = bytes.fromhex(hexvalue)
+    if len(raw) != 64:
+        raise ValueError(f"an output must be 512 bits (64 bytes); got {len(raw)} bytes")
+    return int.from_bytes(raw[:2], "big")
+
+
+def utc(ts):
+    t = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    return t.astimezone(timezone.utc) if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def daily_headers(records):
+    """{day: header} from records, keeping the earliest record of each UTC day."""
+    best = {}
+    for r in records:
+        if r.get("noHeader"):
+            continue
+        t = utc(r["timeStamp"])
+        day = t.strftime("%Y-%m-%d")
+        if day not in best or t < best[day][0]:
+            best[day] = (t, header(r["outputValue"]))
+    return {d: h for d, (t, h) in best.items()}
+
+
+def counts(headers, source, salt=SALT2):
+    """(K full matches, M matching bits, N headers)."""
+    K = M = 0
+    for day, h in headers.items():
+        x = h ^ target(source, day, salt)
+        K += x == 0
+        M += BITS - bin(x).count("1")
+    return K, M, len(headers)
+
+
+def stats(K, M, N):
+    p = binom.sf(K - 1, N, P_HDR) if K > 0 else 1.0
+    z = (M - BITS / 2 * N) / np.sqrt(BITS / 4 * N) if N else float("nan")
+    return p, z
+
+
+def analyse(by_source, n_controls=200):
+    rows, KT, MT, NT = [], 0, 0, 0
+    ctrlK, ctrlM = np.zeros(n_controls, int), np.zeros(n_controls, int)
+    salts = [os.urandom(16).hex() for _ in range(n_controls)]       # fresh, never stored
+    for source, headers in by_source.items():
+        K, M, N = counts(headers, source)
+        rows.append((source, K, M, N) + stats(K, M, N))
+        KT, MT, NT = KT + K, MT + M, NT + N
+        for i, s in enumerate(salts):
+            k, m, _ = counts(headers, source, s)
+            ctrlK[i] += k; ctrlM[i] += m
+    p, z = stats(KT, MT, NT)
+    zc = (ctrlM - BITS / 2 * NT) / np.sqrt(BITS / 4 * NT)
+    return dict(rows=rows, K=KT, M=MT, N=NT, p=p, z=z, expected=NT * P_HDR,
+                ctrl_K_mean=ctrlK.mean(), ctrl_K_share=(np.sum(ctrlK >= KT) + 1) / (n_controls + 1),
+                ctrl_z=(zc.mean(), zc.std(ddof=1)), ctrl_z_share=(np.sum(zc >= z) + 1) / (n_controls + 1))
+
+
+def report(r):
+    for source, K, M, N, p, z in r["rows"]:
+        first = f" (days {N:,})"
+        print(f"[{source}]{first}: full matches K = {K}  (chance expects {N * P_HDR:.3f}, p = {p:.3g});  "
+              f"header bits z = {z:+.2f}")
+    lvl = "5-sigma CANDIDATE (replicate first)" if r["p"] <= 2.87e-7 else \
+          "3-sigma evidence (test later days)" if r["p"] <= 1.35e-3 else "null"
+    print(f"[both] headers N = {r['N']:,}: K = {r['K']} full matches (chance expects {r['expected']:.3f}), "
+          f"p = {r['p']:.3g} -> {lvl}")
+    print(f"       header bits z = {r['z']:+.2f};  controls: K mean {r['ctrl_K_mean']:.3f}, share >= real "
+          f"{r['ctrl_K_share']:.3f};  z {r['ctrl_z'][0]:+.2f} ± {r['ctrl_z'][1]:.2f}, share >= real {r['ctrl_z_share']:.3f}")
+
+
+def load(path):
+    if path == "-":
+        return []
+    with open(path) as f:
+        return [json.loads(l) for l in f if l.strip()]
+
+
+def simulate(n_days=3300, filled=0, seed=1):
+    rng = np.random.default_rng(seed)
+    days = [f"day{i:05d}" for i in range(n_days)]
+    hdrs = {d: int(rng.integers(0, 2 ** BITS)) for d in days}
+    for d in rng.choice(days, size=filled, replace=False):
+        hdrs[d] = target("SIM", d)
+    return {"SIM": hdrs}
+
+
+if __name__ == "__main__":
+    mode = sys.argv[1] if len(sys.argv) > 1 else "simulate"
+    if mode == "simulate":
+        for filled in (0, 2, 4):
+            print(f"--- simulated {3300:,} days, sender sets {filled} headers")
+            report(analyse(simulate(filled=filled, seed=filled + 1), n_controls=100))
+    elif mode == "score":
+        nist, curby = load(sys.argv[2]), load(sys.argv[3])
+        by = {}
+        if nist:
+            by["NIST-beacon-2.0"] = daily_headers(nist)
+        if curby:
+            by["CURBy-Q"] = daily_headers(curby)
+        report(analyse(by))
+    else:
+        sys.exit(__doc__)

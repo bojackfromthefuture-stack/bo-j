@@ -59,6 +59,25 @@ python fetch_curby.py                                  # all rounds from the Twi
 python database_inbox.py file curbyq.jsonl CURBy-Q
 ```
 
+### Convention v2: one 16-bit header a day
+
+v1 spreads a sender's signal over every bit, so a sender able to set a few dozen bits would be invisible: with 21 million
+bits scored, forcing 64 of them moves z by about 0.002. [CONVENTION_v2.txt](CONVENTION_v2.txt) asks instead for 16 named
+bits a day (the start of the first pulse of each UTC day, in each archive) and counts headers set exactly. Its SHA-256 is
+`7dd05fe9172756a8402210229c3d06163b03667046eaeded0135da5fb78b6a5c`. By chance a
+header matches 1 time in 65,536. NIST has 3,055 days from 23 Jul 2018 to 2 Dec 2026, and CURBy-Q's archive (ending 22 Aug
+2025) adds a few hundred more, so about 0.05 chance matches are expected. Two exact matches would be 3σ evidence; four
+reach the 5σ threshold if the total stays under 3,392 days, otherwise five are needed (the convention fixes p, not K). A
+candidate must replicate on later days; partial fills are scored as a secondary bit count. v1 stays in force beside it.
+
+v2 must be merged on GitHub, which records the time, before any header is scored. Then:
+
+```sh
+python header_inbox.py simulate                               # check the statistics (0, 2 and 4 headers set)
+python fetch_daily_nist.py                                    # one pulse per UTC day since 2018-07-23 (~3,000 requests, resumable)
+python header_inbox.py score nist_daily.jsonl curbyq.jsonl    # score once; curbyq.jsonl is the file already downloaded
+```
+
 Results are in [RESULTS.md](RESULTS.md). All three runs are null: NIST's beacon over three batches (about 9.5 days,
 7.0 million bits, fewer than 8.6×10⁻⁴ steered) and CURBy-Q's 14.3 million Bell-test bits (fewer than 6.1×10⁻⁴). Across
 all 21.4 million bits, fewer than 5.5×10⁻⁴ were steered (95%).
