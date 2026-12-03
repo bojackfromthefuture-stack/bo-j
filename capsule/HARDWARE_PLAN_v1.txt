@@ -1,0 +1,55 @@
+ENTANGLEMENT TIME CAPSULE - HARDWARE PLAN v1 (IBM QUANTUM, OPEN PLAN)
+
+Written 2 Dec 2026, before any circuit of this project has run on quantum hardware. It fixes how the two
+small experiments in experiments/ are run on a real IBM chip and how their data are analysed. The runner,
+experiments/run_hardware.py, implements it and records this file's SHA-256 with every result.
+
+1. Account and cost
+   Only an IBM Quantum instance on the free Open Plan is used (10 minutes of chip time per 28-day rolling
+   window). The runner refuses an account that names no instance, and any instance not on the Open Plan.
+   Every job carries a max_execution_time cap, is sent only if its projected time fits in the free time
+   left minus a 60 s margin, and is sent only after the operator types YES.
+
+2. Chip and compilation
+   The chip is the operational IBM backend with dynamic circuits and at least 7 qubits that has the fewest
+   queued jobs when the run starts. Circuits are compiled with Qiskit's transpiler, optimization level 1,
+   seed 7. Dynamical decoupling and twirling are off, so both arms run with identical, plain timing. The
+   chip name, job ID, two-qubit gate counts and qubit layout are recorded.
+
+3. Cost check
+   One job of 2 x 2,000 shots of the null-test circuits measures chip time per shot. That figure, which
+   includes the job's fixed overhead and so errs high, is multiplied by 1.5 for every projection. The
+   cost-check shots measure cost only and are never part of a result.
+
+4. Null test (lab_null_test.py circuits)
+   200,000 shots per arm, sent as one job of alternating 10,000-shot pubs (A, B, A, B, ...), so slow drift
+   in the chip affects both arms alike.
+   Primary statistic: Delta = P_A(00) - P_B(00), with its standard error, and the 95% one-sided upper
+   limit on eps in the presence x coupling model, exactly as lab_null_test.bound() computes it.
+   Secondary: the rate at which Bob's earlier record matches the description, per arm.
+   Ordinary quantum mechanics predicts Delta = 0 and a match rate of 0.5 in both arms.
+
+5. Short-gap test (short_gap_capsule.py circuits)
+   Gaps of 0, 20, 100 and 300 microseconds; 100,000 shots per arm per gap, one job, alternating
+   10,000-shot pubs within each gap.
+   Statistics per gap: Delta P(o=00) between arms with its standard error; Delta match(r, m) between arms;
+   and the memory channel g = 2 (1 - c), where c is the hand-post-selected match averaged over both arms.
+   Ordinary quantum mechanics predicts both Deltas = 0; g measures how much the stored qubit fades.
+
+6. If the free time is short
+   The null test runs first. If it does not fit at full size, shots per arm are reduced in steps of 10,000
+   down to 50,000; below that it waits for the window to roll on. The short-gap test runs only after the
+   null test. It first keeps all four gaps and reduces shots in steps of 10,000 down to 50,000 per arm per
+   gap; if that does not fit, it drops the 20 us gap and tries again from 100,000, then drops the 100 us gap
+   and tries again; otherwise it waits for a later window. A test is never split across windows.
+   Reductions depend only on the cost check, never on any result.
+
+7. Reading the results
+   |z| < 5: reported as a null result with its limits, within the model above. The circuits contain no time
+   loop; the tests bound one simple model of a post-selection effect, not every possible one.
+   |z| >= 5: a candidate anomaly, not a finding. It must be repeated in a new job on a different chip, or
+   the same chip on another day, and any hardware asymmetry between the arms must be ruled out first.
+
+8. Records
+   Raw counts per pub, job IDs, chip, layout, chip time used and this file's hash are saved to
+   logs/hardware/ and committed with the results.
