@@ -1,5 +1,5 @@
 """
-Run the two small capsule experiments on a real IBM quantum chip, under HARDWARE_PLAN_v1.txt,
+Run the two small capsule experiments on a real IBM quantum chip, under HARDWARE_PLAN_v2.txt,
 without ever spending money.
 
   python run_hardware.py check              # free: account, plan, remaining time, chip, circuits. No jobs.
@@ -9,14 +9,17 @@ without ever spending money.
   python run_hardware.py analyse FILE.json  # re-analyse saved raw data, offline
 
 Safeguards (each one stops the script before anything is sent):
-  1. The account must name one instance explicitly, and that instance must be on the free Open Plan.
-     A Pay-As-You-Go (paid) instance is refused, whatever else is set.
-  2. The time a job may use is projected from the cost check, conservatively, and the job is sent only
-     if it fits inside the remaining free allowance with a 60 s margin.
+  1. The account must name one instance explicitly, and that instance must be on the free Open Plan:
+     its plan name must contain "Open" and IBM must report its pricing type as "free". Anything else
+     (paygo, paid, trial, subscription, unknown) is refused.
+  2. The time a job may use is projected from a cost check measured on the same real chip, conservatively,
+     and the job is sent only if it fits inside the remaining free allowance with a 60 s margin. A
+     rehearsal (--fake) cost is never used for a real run.
   3. Every job carries max_execution_time, so IBM itself stops it at the cap.
   4. Nothing is sent until you type YES after seeing the projected chip time.
 
-Add --fake to rehearse any mode locally on IBM's simulated Heron chip (no account, no cost).
+Add --fake to rehearse any mode locally on IBM's simulated Heron chip (no account, no cost). Rehearsal
+output goes to logs/hardware/rehearsal/, which git ignores, never to the real results folder.
 """
 import argparse, hashlib, json, os, sys, time
 from datetime import datetime, timezone
@@ -27,8 +30,9 @@ sys.path.insert(0, HERE)
 import lab_null_test as NULL                      # noqa: E402
 import short_gap_capsule as GAP                   # noqa: E402
 
-PLAN_FILE = os.path.join(HERE, "..", "HARDWARE_PLAN_v1.txt")
-OUT_DIR = os.path.join(HERE, "..", "logs", "hardware")
+PLAN_FILE = os.path.join(HERE, "..", "HARDWARE_PLAN_v2.txt")
+REAL_DIR = os.path.join(HERE, "..", "logs", "hardware")
+FAKE_DIR = os.path.join(REAL_DIR, "rehearsal")
 FREE_SECONDS = 600            # Open Plan: 10 minutes per 28-day rolling window
 MARGIN = 60                   # never plan to use the last minute
 PUB_SHOTS = 10_000            # shots per pub; arms alternate pub by pub
@@ -65,8 +69,9 @@ def connect(instance=None):
         sys.exit(f"STOP: instance {crn} was not found on this account.")
     plan, pricing = str(entry.get("plan", "")), str(entry.get("pricing_type", ""))
     print(f"instance: {entry.get('name')}  plan: {plan!r}  pricing: {pricing!r}")
-    if "open" not in plan.lower() or pricing.lower() in ("paid", "payg", "pay-as-you-go", "subscription"):
-        sys.exit("STOP: this instance is not on the free Open Plan. Nothing was sent. Use an Open Plan instance.")
+    if "open" not in plan.lower() or pricing.strip().lower() != "free":
+        sys.exit("STOP: this instance is not confirmed as the free Open Plan (plan name must contain 'Open' and\n"
+                 "pricing must be 'free'). Nothing was sent. Use an Open Plan instance.")
     service = QiskitRuntimeService(instance=crn)
     return service, {"instance_name": entry.get("name"), "plan": plan, "pricing_type": pricing}
 
@@ -83,9 +88,14 @@ def remaining_seconds(service):
     return rem
 
 
-def pick_backend(service):
+def pick_backend(service, name=None):
     cands = [b for b in service.backends(min_num_qubits=7, dynamic_circuits=True, operational=True,
                                          simulator=False)]
+    if name is not None:
+        cands = [b for b in cands if b.name == name]
+        if not cands:
+            sys.exit(f"STOP: {name}, the chip the cost check measured, is not available now. Run the cost check\n"
+                     f"again (plan section 3) so the cost is measured on the chip the test will use.")
     if not cands:
         sys.exit("STOP: no operational chip with dynamic circuits is available to this instance.")
     best = min(cands, key=lambda b: b.status().pending_jobs)
@@ -102,13 +112,17 @@ class FakeService:
         return {"usage_remaining_seconds": self.remaining, "note": "fake"}
 
 
-def setup(args):
+def out_dir(args):
+    return FAKE_DIR if args.fake else REAL_DIR
+
+
+def setup(args, chip=None):
     if args.fake:
         from qiskit_ibm_runtime.fake_provider import FakeTorino
         print("REHEARSAL on IBM's simulated chip (FakeTorino): nothing is sent to IBM, nothing is used.")
         return FakeService(args.fake_remaining), FakeTorino(), {"plan": "fake", "pricing_type": "fake"}
     service, info = connect(args.instance)
-    return service, pick_backend(service), info
+    return service, pick_backend(service, chip), info
 
 
 # ---------------------------------------------------------------------------------------- circuits ---
@@ -165,10 +179,11 @@ def confirm(text, args):
         sys.exit("Not sent.")
 
 
-def save(name, record):
-    os.makedirs(OUT_DIR, exist_ok=True)
+def save(name, record, args):
+    d = out_dir(args)
+    os.makedirs(d, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    path = os.path.join(OUT_DIR, f"{name}_{record['backend']}_{stamp}.json")
+    path = os.path.join(d, f"{name}_{record['backend']}_{stamp}.json")
     with open(path, "w") as f:
         json.dump(record, f, indent=1)
     print(f"raw data saved: {path}")
@@ -176,12 +191,15 @@ def save(name, record):
 
 
 # ----------------------------------------------------------------------------------------- budget ---
-def load_cost():
-    p = os.path.join(OUT_DIR, "cost.json")
+def load_cost(args):
+    p = os.path.join(out_dir(args), "cost.json")
     if not os.path.exists(p):
-        sys.exit("STOP: run the cost check first:  python run_hardware.py cost")
+        sys.exit("STOP: run the cost check first:  python run_hardware.py cost" + (" --fake" if args.fake else ""))
     with open(p) as f:
-        return json.load(f)
+        cost = json.load(f)
+    if not args.fake and (cost.get("fake") or not cost.get("measured")):
+        sys.exit("STOP: the saved cost is not a measurement from a real chip. Run:  python run_hardware.py cost")
+    return cost
 
 
 def projected(shots_total, per_shot, extra_per_shot=0.0):
@@ -212,7 +230,7 @@ def mode_check(args):
         print(f"null test arm {arm}: {two_qubit_count(transpiled(backend, NULL.build, arm))} two-qubit gates")
     for g in GAPS_US:
         print(f"short-gap {g:>3} us, arm A: {two_qubit_count(transpiled(backend, GAP.build, 'A', g))} two-qubit gates")
-    print(f"\nplan: HARDWARE_PLAN_v1.txt sha256 {plan_hash()[:16]}...  Nothing was sent. Next: python run_hardware.py cost")
+    print(f"\nplan: HARDWARE_PLAN_v2.txt sha256 {plan_hash()[:16]}...  Nothing was sent. Next: python run_hardware.py cost")
     return rem
 
 
@@ -231,19 +249,24 @@ def mode_cost(args):
     print(f"job {job.job_id()} sent; waiting...")
     job.result()
     used = job_seconds(job)
-    if not np.isfinite(used) or used <= 0:
-        used = 2 * COST_SHOTS * 4e-4               # fake/unknown: assume 0.4 ms per shot
+    measured = np.isfinite(used) and used > 0
+    if not measured:
+        if not args.fake:
+            sys.exit(f"STOP: IBM reported no chip time for job {job.job_id()}, so the cost is unknown. Nothing more\n"
+                     "will be sent. Check the job's usage on IBM Quantum Platform before trying again.")
+        used = 2 * COST_SHOTS * 4e-4               # rehearsal only: an ASSUMED 0.4 ms per shot
     per_shot = used / (2 * COST_SHOTS)             # includes fixed job overhead: errs on the high side
     rec = dict(backend=getattr(backend, "name", "fake"), job_id=job.job_id(), shots=2 * COST_SHOTS,
-               chip_seconds=used, per_shot_seconds=per_shot, measured_utc=datetime.now(timezone.utc).isoformat(),
-               fake=bool(args.fake))
-    os.makedirs(OUT_DIR, exist_ok=True)
-    with open(os.path.join(OUT_DIR, "cost.json"), "w") as f:
+               chip_seconds=used, per_shot_seconds=per_shot, measured=bool(measured),
+               measured_utc=datetime.now(timezone.utc).isoformat(), fake=bool(args.fake))
+    os.makedirs(out_dir(args), exist_ok=True)
+    with open(os.path.join(out_dir(args), "cost.json"), "w") as f:
         json.dump(rec, f, indent=1)
     budget = rem - used - MARGIN
     null_full = projected(2 * NULL_SHOTS, per_shot)
     gap_full = sum(projected(2 * GAP_SHOTS, per_shot, g * 1e-6) for g in GAPS_US)
-    print(f"\ncost check used {used:.1f} s -> {per_shot * 1e3:.3f} ms per shot (upper estimate)")
+    label = "measured" if measured else "ASSUMED for the rehearsal, not measured"
+    print(f"\ncost check: {used:.1f} s of chip time ({label}) -> {per_shot * 1e3:.3f} ms per shot (upper estimate)")
     print(f"projected (x{SAFETY} safety): null test {null_full:.0f} s, short-gap test {gap_full:.0f} s; "
           f"free time left after margin: {budget:.0f} s")
     n = fit_null(budget, per_shot)
@@ -279,8 +302,8 @@ def run_job(args, backend, service, label, pubs, est):
 
 
 def mode_null(args):
-    service, backend, info = setup(args)
-    cost = load_cost()
+    cost = load_cost(args)
+    service, backend, info = setup(args, chip=None if args.fake else cost["backend"])
     per_arm = fit_null(remaining_seconds(service) - MARGIN, cost["per_shot_seconds"])
     if not per_arm:
         sys.exit("STOP: the null test does not fit in the free time left (plan section 6). Try after the window rolls.")
@@ -296,20 +319,23 @@ def mode_null(args):
                layout={"A": str(ca.layout.final_index_layout()) if ca.layout else None,
                        "B": str(cb.layout.final_index_layout()) if cb.layout else None},
                finished_utc=datetime.now(timezone.utc).isoformat(), instance=info,
-               pubs=[{"arm": a, "counts": c} for a, c in zip(arms, counts)])
+               cost_job_id=cost["job_id"], pubs=[{"arm": a, "counts": c} for a, c in zip(arms, counts)])
     analyse_null(rec)
-    save("null", rec)
+    save("null", rec, args)
 
 
 def mode_gap(args):
-    service, backend, info = setup(args)
-    cost = load_cost()
+    cost = load_cost(args)
+    service, backend, info = setup(args, chip=None if args.fake else cost["backend"])
     gaps, per_arm = fit_gap(remaining_seconds(service) - MARGIN, cost["per_shot_seconds"])
     if not gaps:
         sys.exit("STOP: the short-gap test does not fit in the free time left (plan section 6).")
-    pubs, meta = [], []
+    pubs, meta, gates, layouts = [], [], {}, {}
     for g in gaps:
         ca, cb = transpiled(backend, GAP.build, "A", g), transpiled(backend, GAP.build, "B", g)
+        for arm, c in (("A", ca), ("B", cb)):
+            gates[f"{g}us_{arm}"] = two_qubit_count(c)
+            layouts[f"{g}us_{arm}"] = str(c.layout.final_index_layout()) if c.layout else None
         p, arms = interleaved_pubs(ca, cb, per_arm)
         pubs += p; meta += [(g, a) for a in arms]
     est = sum(projected(2 * per_arm, cost["per_shot_seconds"], g * 1e-6) for g in gaps)
@@ -317,11 +343,12 @@ def mode_gap(args):
     rec = dict(test="shortgap", plan_sha256=plan_hash(), backend=getattr(backend, "name", "fake"),
                job_id=job.job_id(), fake=bool(args.fake), chip_seconds=job_seconds(job), max_execution_time=cap,
                gaps_us=gaps, shots_per_arm=per_arm, pub_shots=PUB_SHOTS, transpile_seed=SEED,
+               two_qubit_gates=gates, layout=layouts, cost_job_id=cost["job_id"],
                finished_utc=datetime.now(timezone.utc).isoformat(), instance=info,
                pubs=[{"gap_us": g, "arm": a, "counts": counts_from(res[i], pubs[i][0])}
                      for i, (g, a) in enumerate(meta)])
     analyse_gap(rec)
-    save("shortgap", rec)
+    save("shortgap", rec, args)
 
 
 # --------------------------------------------------------------------------------------- analysis ---
@@ -357,8 +384,11 @@ def analyse_gap(rec):
         se = np.sqrt(sum(r[a]["p00"] * (1 - r[a]["p00"]) for a in "AB") / n)
         dm = r["A"]["match"] - r["B"]["match"]
         g_mem = 2 * (1 - (r["A"]["cal"] + r["B"]["cal"]) / 2)
+        sm = np.sqrt(0.5 / n)
         print(f"  {g:>3} us: Delta P(00) = {d:+.4f} ± {se:.4f} (z = {d / se:+.2f});  Delta match = {dm:+.4f} ± "
-              f"{np.sqrt(0.5 / n):.4f};  memory channel g = {g_mem:.3f}")
+              f"{sm:.4f} (z = {dm / sm:+.2f});  memory channel g = {g_mem:.3f}")
+        if abs(d / se) >= 5 or abs(dm / sm) >= 5:
+            print("        |z| >= 5: a CANDIDATE anomaly only. Plan section 7: replicate before any claim.")
 
 
 def mode_analyse(args):

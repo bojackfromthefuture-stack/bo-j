@@ -74,7 +74,9 @@ changes nothing in the rule or the analysis.
 
 The beacon stopped after pulse 2044989 (26 Nov) and resumed with pulse 2044990 on 1 Dec. Batch 3 is every chain-2
 pulse from 2044990 to the newest pulse published when the download starts, scored once under convention v1 with 200
-fresh control salts. It is reported on its own and pooled with batches 1 and 2. None of these pulses had been scored
+fresh control salts. Every pulse counts whatever its `statusCode`: pulse 2044990 carries code 2, the beacon's flag for
+a gap before it, and status codes describe the chain's continuity, not the randomness. (Added 2 Dec, before any batch 3
+pulse was scored.) It is reported on its own and pooled with batches 1 and 2. None of these pulses had been scored
 when this was written.
 
 ## Reproduce

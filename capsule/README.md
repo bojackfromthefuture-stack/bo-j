@@ -45,7 +45,9 @@ python database_inbox.py file nist_chain2.jsonl "NIST-beacon-2.0/chain2"
 ### Second source: CURBy-Q (Bell-test randomness)
 
 CURBy-Q's 512-bit outputs come from a loophole-free Bell test and are certified random against an adversary holding
-classical side information (the CURBy paper's classical-proof extractor), not quantum side information. [CURBY_NOTE_v1.txt](CURBY_NOTE_v1.txt)
+classical side information, not quantum side information. The limit comes from how CURBy bounds the entropy of its raw
+Bell data (probability estimation, which assumes classical side information); the paper also sets its extractor's
+parameters for that case. [CURBY_NOTE_v1.txt](CURBY_NOTE_v1.txt)
 (SHA-256 `5984a5a9df0b8a42628d159863fe385467c54c67bd72bfad882d82f9a025bef7`) pins down, before any CURBy output was downloaded, how the convention applies: the pulse index is
 the CURBy-Q chain index of each `randomness` pulse, and the output is its 64-byte `randomness` field.
 [CURBY_NOTE_v1_A.txt](CURBY_NOTE_v1_A.txt) (SHA-256 `7fd48bff207ef9edd17f41a5adf019b43240fd31cf996d305485bfc8d0c3df6e`), added during the download, restores leading zero
@@ -63,8 +65,8 @@ and fewer than 6.1×10⁻⁴ of CURBy-Q's 14.3 million Bell-test bits (5.0×10�
 ## Quantum-hardware experiments (`experiments/`)
 
 These run on IBM's simulated Heron chip (FakeTorino) by default, and every number they print so far comes from that
-simulation, not from real hardware. `run_plan_ibm.py --submit` sends the 10-qubit plan to a real IBM chip, which needs
-an IBM Quantum account. Section numbers in the scripts refer to the unpublished study "A Hybrid Time-Loop Machine",
+simulation, not from real hardware. Only `run_hardware.py` (below) sends anything to IBM. The 10-qubit plan is far too
+large for the free tier and has no hardware path yet; it would need its own pre-registered plan. Section numbers in the scripts refer to the unpublished study "A Hybrid Time-Loop Machine",
 which is not in this repository.
 
 | File | What it does |
@@ -83,11 +85,15 @@ Tested with Python 3.13, qiskit 2.6.2, qiskit-aer 0.18.4, qiskit-ibm-runtime 0.5
 
 ### Running on a real IBM chip, free
 
-[HARDWARE_PLAN_v1.txt](HARDWARE_PLAN_v1.txt) (SHA-256 `9f35f25c33b7cdcbb3120b2ebe878578e55efffecbc171f7e2a6fd19b2be14dd`) fixes how the null test and the short-gap test run on IBM
-hardware and how they are analysed, before any hardware data exist. `experiments/run_hardware.py` implements it and
-will only use a free **Open Plan** instance (10 minutes of chip time per 28-day window). It refuses an account that
-names no instance or a paid one, sends a job only if its projected time fits the free time left with a 60 s margin,
-caps every job with `max_execution_time`, and sends nothing until you type `YES`.
+[HARDWARE_PLAN_v2.txt](HARDWARE_PLAN_v2.txt) (SHA-256 `b8dd81d15ce92ed6a670b2ff6a8a3b2fe1f0757923b0e84ba8153dd856004a72`) fixes how the null test and the short-gap test run on IBM
+hardware and how they are analysed, before any hardware data exist. It replaced
+[HARDWARE_PLAN_v1.txt](HARDWARE_PLAN_v1.txt) (SHA-256 `9f35f25c33b7cdcbb3120b2ebe878578e55efffecbc171f7e2a6fd19b2be14dd`) on the same day, after review and still before
+any hardware run; its section 9 lists the changes. `experiments/run_hardware.py` implements it and will only use a
+free **Open Plan** instance (10 minutes of chip time per 28-day window; since March 2026 active Open Plan users can
+also opt in to a one-time 180 extra minutes, and the runner reads whatever time IBM reports as left). It refuses an
+account that names no instance or one IBM doesn't report as free, measures the cost on the real chip and uses that
+same chip, sends a job only if its projected time fits the free time left with a 60 s margin, caps every job with
+`max_execution_time`, and sends nothing until you type `YES`.
 
 One-time setup: on IBM Quantum Platform, create an Open Plan instance (us-east) and copy your API key and the
 instance's CRN, then run in Python (the key stays on your computer):
@@ -107,8 +113,9 @@ python run_hardware.py null         # the A/B null test
 python run_hardware.py shortgap     # the short-gap test (this window if it fits, otherwise the next)
 ```
 
-Add `--fake` to any of them to rehearse locally on IBM's simulated chip. `test_run_hardware.py` checks that the
-safeguards stop paid instances, unnamed instances and over-budget jobs.
+Add `--fake` to any of them to rehearse locally on IBM's simulated chip; rehearsal files go to `logs/hardware/rehearsal/`,
+which git ignores, and are never used by a real run. `test_run_hardware.py` checks that the safeguards stop paid,
+trial and unknown instances, unnamed instances, rehearsal costs and over-budget jobs.
 
 **ER = EPR and the wording rule.** In holographic models, entanglement is tied to spacetime geometry, and ER = EPR
 conjectures that entangled systems are joined by Einstein–Rosen bridges
