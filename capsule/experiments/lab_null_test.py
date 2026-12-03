@@ -8,7 +8,7 @@ Idea
   rule), histories in which the flag fires would be suppressed and the teleportation
   success rate P(00) would rise above 1/4. Ordinary quantum mechanics predicts exactly 1/4.
 
-Two arms, interleaved shot-for-shot in the same job
+Two arms, alternating in 10,000-shot blocks within one job (run_hardware.py)
   A (test)    : flag fires when the Bell outcome is NOT 00  (correlated with failure)
   B (control) : flag fires when two fresh quantum coins are NOT 00  (prob 3/4, uncorrelated)
   Both arms contain identical gates and measurements; only the condition differs.

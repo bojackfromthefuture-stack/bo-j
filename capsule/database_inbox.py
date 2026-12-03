@@ -3,9 +3,9 @@ Database receiver ("inbox") for a post-selecting future: convention + analysis.
 
 CONVENTION v1 (fixed before any data are examined)
   For a public randomness archive SOURCE (e.g. "NIST-beacon-2.0/chain2", "CURBy-Q") and pulse index i,
-  the target bits are  T(i) = first 512 bits of  SHA-512( SALT || "|" || SOURCE || "|" || str(i) ).
+  the target bits are  T(i) = the 512 bits of  SHA-512( SALT || "|" || SOURCE || "|" || str(i) ), MSB first.
   A future sender who can enforce consistency (Lloyd's rule) is invited to make the pulse's 512-bit
-  outputValue equal T(i). Under ordinary quantum mechanics each output bit matches its target with
+  output equal T(i). Under ordinary quantum mechanics each output bit matches its target with
   probability exactly 1/2, independently.
   SALT = "ENTANGLEMENT-TIME-CAPSULE/v1"
 
@@ -19,7 +19,7 @@ CONTROLS
 
 USAGE
   python database_inbox.py simulate                 # check the statistics on synthetic pulses
-  python database_inbox.py nist CHAIN FIRST LAST     # fetch NIST Beacon 2.0 pulses (needs internet) and test
+  python database_inbox.py nist CHAIN FIRST LAST     # small ranges only; fetch_beacon.py is the robust downloader
   python database_inbox.py file pulses.jsonl SOURCE  # test pulses saved one JSON per line with pulseIndex, outputValue
 """
 import hashlib, json, os, sys
@@ -33,7 +33,10 @@ def target_bits(source, index, salt=SALT):
     return np.unpackbits(np.frombuffer(h, dtype=np.uint8))
 
 def output_bits(hexvalue):
-    return np.unpackbits(np.frombuffer(bytes.fromhex(hexvalue), dtype=np.uint8))
+    raw = bytes.fromhex(hexvalue)
+    if len(raw) != 64:
+        raise ValueError(f"an output must be 512 bits (64 bytes); got {len(raw)} bytes")
+    return np.unpackbits(np.frombuffer(raw, dtype=np.uint8))
 
 def matches(pulses, source, salt=SALT):
     idx = [i for i, _ in pulses]
@@ -45,8 +48,7 @@ def matches(pulses, source, salt=SALT):
         m += int(np.sum(o == t)); n += o.size
     return m, n
 
-def analyse(pulses, source, n_controls=200, rng=None):
-    rng = rng or np.random.default_rng()
+def analyse(pulses, source, n_controls=200):
     m, n = matches(pulses, source)
     p_exact = binom.sf(m - 1, n, 0.5)                     # one-sided: more matches than chance
     z = (m - n / 2) / np.sqrt(n / 4)
@@ -86,6 +88,8 @@ def fetch_nist(chain, first, last):
         url = f"https://beacon.nist.gov/beacon/2.0/chain/{chain}/pulse/{i}"
         with urllib.request.urlopen(url, timeout=20) as f:
             p = json.load(f)["pulse"]
+        if p.get("chainIndex") != chain or p.get("pulseIndex") != i:
+            raise ValueError(f"asked for chain {chain} pulse {i}, got {p.get('chainIndex')}/{p.get('pulseIndex')}")
         out.append((p["pulseIndex"], p["outputValue"])); time.sleep(0.2)
     return out
 
@@ -100,5 +104,7 @@ if __name__ == "__main__":
         report(analyse(fetch_nist(chain, first, last), f"NIST-beacon-2.0/chain{chain}"), "NIST")
     elif mode == "file":
         path, source = sys.argv[2], sys.argv[3]
-        pulses = [(json.loads(l)["pulseIndex"], json.loads(l)["outputValue"]) for l in open(path)]
+        with open(path) as f:
+            recs = [json.loads(l) for l in f if l.strip()]
+        pulses = [(int(r["pulseIndex"]), r["outputValue"]) for r in recs]
         report(analyse(pulses, source), source)

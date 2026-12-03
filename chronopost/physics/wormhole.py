@@ -14,8 +14,8 @@ Recipe:
 What the simulation reproduces exactly (special relativity on the mouths'
 worldlines), and what it cannot:
 * Holding the throat open needs exotic matter with negative energy density,
-  breaking the averaged null energy condition. Only tiny, short-lived
-  negative energies (the Casimir effect) are known.
+  breaking the averaged null energy condition. Only small negative energy
+  densities are known, such as between Casimir plates or in squeezed light.
 * Hawking's chronology protection conjecture: vacuum fluctuations circulating
   through a nearly closed loop may diverge and destroy the wormhole just as
   the CTC forms (Kim & Thorne 1991; Hawking 1992). This is unresolved.

@@ -1,0 +1,18 @@
+ENTANGLEMENT TIME CAPSULE - HARDWARE PLAN v3, ADDENDUM A: CLARIFICATIONS
+
+Written 3 Dec 2026, after an independent review and before any circuit of this project has run on quantum
+hardware. It changes no number, schedule or analysis in HARDWARE_PLAN_v3.txt; it states precisely what
+three of its sentences mean and how an interrupted job is handled.
+
+1. "Arms A and B compile to the same gates" (section 2) means the same count of each gate type, outside
+   conditional blocks. The arms are built to differ only in which classical register sets the flag.
+
+2. "Every circuit of a test is placed on the same physical qubits" (section 2) holds within each job. Each
+   job is placed against that day's calibration, so the two short-gap parts, weeks apart, will usually use
+   different qubits. The A-versus-B comparisons are always within one job. Memory figures g from different
+   parts come from different qubits and days, and are reported with that stated.
+
+3. Interruptions. A test job counts as sent from the moment the runner tries to send it, and blocks its
+   28-day window even if the send fails, because a failed send cannot be proved not to have reached IBM.
+   If the runner is stopped while waiting, the job still runs on IBM; its result is fetched later with
+   "run_hardware.py retrieve JOB_ID", which sends nothing, and the data count as that window's test.

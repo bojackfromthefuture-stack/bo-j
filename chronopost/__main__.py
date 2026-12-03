@@ -98,7 +98,8 @@ def ph_antitelephone():
     for u in [1.5, 2.0, 3.0, 10.0, 1e6]:
         r = R.antitelephone(R.LY, 0.8 * R.C, u * R.C)
         when = r.answer_received.t / R.YEAR
-        tag = "BEFORE the question" if r.answer_before_question else "after the question"
+        tag = ("at the moment it was asked: the threshold" if abs(when) < 1e-6 else
+               "BEFORE the question" if r.answer_before_question else "after the question")
         print(f"  signal {u:>9g}c: answer arrives at t = {when:+.3f} yr  ({tag})")
     print("  => relativity + any FTL signal = messages to the past. No FTL signal is known.")
 
