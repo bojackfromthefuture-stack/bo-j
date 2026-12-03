@@ -70,6 +70,13 @@ the two runs' published match counts (exact counts are fixed to within a few bit
 first short output. The log shows 261. The addendum's hash fixes its text, so the correction is recorded here; it
 changes nothing in the rule or the analysis.
 
+## Run 3 (planned, fixed 2 Dec 2026 before download): NIST chain 2 after the restart
+
+The beacon stopped after pulse 2044989 (26 Nov) and resumed with pulse 2044990 on 1 Dec. Batch 3 is every chain-2
+pulse from 2044990 to the newest pulse published when the download starts, scored once under convention v1 with 200
+fresh control salts. It is reported on its own and pooled with batches 1 and 2. None of these pulses had been scored
+when this was written.
+
 ## Reproduce
 
 ```sh
