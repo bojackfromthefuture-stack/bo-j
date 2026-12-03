@@ -59,6 +59,30 @@ python fetch_curby.py                                  # all rounds from the Twi
 python database_inbox.py file curbyq.jsonl CURBy-Q
 ```
 
+### Convention v2: one 16-bit header a day
+
+v1 spreads a sender's signal over every bit, so a sender able to set a few dozen bits would be invisible: with 21 million
+bits scored, forcing 64 of them adds about 32 matches above chance and moves z by about 0.014.
+[CONVENTION_v2.txt](CONVENTION_v2.txt) asks instead for 16 named bits a day (the start of the first pulse of each UTC day,
+in each archive) and counts headers set exactly. Its SHA-256 is
+`7dd05fe9172756a8402210229c3d06163b03667046eaeded0135da5fb78b6a5c`. By chance a header matches 1 time in 65,536.
+
+Of the 3,055 calendar days from 23 Jul 2018 to 2 Dec 2026, the NIST beacon published a pulse on about 2,717. The rest
+fall in outages, mainly the gap between chain 1 and chain 2 (29 Apr to 21 Sep 2022), the 2018–19 and Oct–Nov 2025 US
+government shutdowns, and some shorter stops; days with no pulse have no header. CURBy-Q's archive (26 Oct 2023 to
+22 Aug 2025, with long gaps) has rounds on about 281 days. These counts come from an independent audit's download; the
+scorer counts the days again. Over about 3,000 days, 0.046 chance matches are expected: two exact matches give p = 1.0×10⁻³
+(3σ evidence) and four give p = 1.8×10⁻⁷ (a 5σ candidate). The convention fixes p, not the number of matches. A candidate
+must replicate on later days; partial fills are scored as a secondary bit count. v1 stays in force beside it.
+
+v2 must be merged on GitHub, which records the time, before any header is scored. Then:
+
+```sh
+python header_inbox.py simulate                               # check the statistics (0, 2 and 4 headers set)
+python fetch_daily_nist.py                                    # one pulse per UTC day since 2018-07-23 (~3,000 requests, resumable)
+python header_inbox.py score nist_daily.jsonl curbyq.jsonl    # score once; curbyq.jsonl is the file already downloaded
+```
+
 Results are in [RESULTS.md](RESULTS.md). All three runs are null: NIST's beacon over three batches (about 9.5 days,
 7.0 million bits, fewer than 8.6×10⁻⁴ steered) and CURBy-Q's 14.3 million Bell-test bits (fewer than 6.1×10⁻⁴). Across
 all 21.4 million bits, fewer than 5.5×10⁻⁴ were steered (95%).

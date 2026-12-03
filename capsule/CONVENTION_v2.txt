@@ -1,0 +1,56 @@
+ENTANGLEMENT TIME CAPSULE - DATABASE RECEIVER CONVENTION v2 (DAILY 16-BIT HEADER)
+
+1. Purpose
+   A standing invitation, for a future sender of small capacity, to set one short header a day in public
+   archives of quantum randomness. It sits beside CONVENTION_v1.txt, which stays in force. v1 spreads a
+   sender's signal over every output bit, so only a sender forcing thousands of bits could show up there;
+   v2 asks for 16 named bits a day and counts headers set exactly, so a sender who sets two or three
+   headers in all of history would stand out.
+
+2. Sources and the header pulse
+   SOURCE is one of these exact strings:
+     NIST-beacon-2.0   NIST Randomness Beacon 2.0, any chain. The header pulse of UTC day D is the pulse the
+                       beacon returns for the time D 00:00:00.000 UTC (GET /beacon/2.0/pulse/time/<ms>): the
+                       pulse at that moment or the next one. If that pulse's timeStamp is not on day D, day D
+                       has no header.
+     CURBy-Q           The CURBy-Q chain of the CU Randomness Beacon, as fixed for convention v1 by
+                       CURBY_NOTE_v1.txt and CURBY_NOTE_v1_A.txt. The header pulse of UTC day D is the
+                       "randomness" pulse with the earliest payload.timestamp on day D. A day with no
+                       randomness pulse has no header.
+   Days are calendar days in UTC, written YYYY-MM-DD.
+
+3. Header and target
+   The header is the first 16 bits of the header pulse's 512-bit output, most significant bit first
+   (NIST: outputValue; CURBy-Q: payload.randomness, with leading zero bytes restored as CURBY_NOTE_v1_A.txt
+   fixes). SALT2 = "ENTANGLEMENT-TIME-CAPSULE/v2". The target of SOURCE on day D is the first 16 bits of
+     SHA-512( UTF-8( SALT2 + "|" + SOURCE + "|" + D ) ),
+   most significant bit first. A future sender able to enforce consistency on past quantum outcomes is
+   invited to make headers equal their targets, on as many days as it can.
+
+4. Statistic
+   Primary: K = the number of headers equal to their targets in all 16 bits, over all N headers of both
+   sources together. Under ordinary quantum mechanics K ~ Binomial(N, 2^-16). Reported as K, N and the
+   exact one-sided p = P(K' >= K), also for each source alone.
+   Secondary (for senders that set only part of a header): M = the number of header bits equal to their
+   target bits, over all 16 N header bits, with z = (M - 8N) / sqrt(4N).
+
+5. Controls
+   The same headers are scored against at least 200 control salts drawn fresh from a cryptographic random
+   source at analysis time and never published or stored. Their K and M give the null for exactly these
+   data; the share of controls scoring at least as high is reported.
+
+6. Thresholds
+   p <= 1.35e-3 (3 sigma, one-sided): evidence, to be tested on later days. p <= 2.87e-7 (5 sigma): a
+   candidate, never a detection; it must replicate on days after it was found, on the other source, and in
+   a blinded rerun. Otherwise the result is reported as null, with K and the number of exactly set headers
+   it rules out.
+
+7. Data and retroactivity
+   All days available when the data are downloaded: NIST Beacon 2.0 from its first pulse (23 Jul 2018),
+   CURBy-Q from its first round. Days before this document was published count, as for v1: a sender would
+   act after reading it. No header is scored under this convention before it is published.
+
+8. Expected result
+   Ordinary physics predicts K close to N 2^-16, that is 0.02 to 0.06 for the days available now, and a
+   null result. A null result cannot distinguish "nature does not post-select" from "no sender chose to
+   send".

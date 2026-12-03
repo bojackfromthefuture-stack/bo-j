@@ -14,7 +14,7 @@ import ten_qubit_loop_experiment as T
 from qiskit import transpile
 from qiskit_aer import AerSimulator
 
-TIMES = [0.2, 0.4, 0.6, 1.0, 1.5, 2.0, 3.0, 4.0]   # two-qubit gates (CZ on Heron) up to ~200: 206 at k=2, t=4
+TIMES = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0]  # multiples of DT=0.25, so k*t is a whole number of Trotter steps; two-qubit gates (CZ on Heron) up to ~200: 206 at k=2, t=4
 WINDINGS = [1, 2]
 REALISATIONS = 20                                  # disorder samples: the curve's shape only appears on average
 SHOTS = 20_000                                     # binomial error ~7e-4 on a rate of 1e-2 (about 7% of the rate)
@@ -41,7 +41,7 @@ if __name__ == "__main__":
         backend = FakeTorino(); sim = AerSimulator.from_backend(backend)
         print(f"{len(qcs)} circuits x {SHOTS} shots = {len(qcs)*SHOTS:.1e} shots")
         T.set_disorder(100)
-        for k, t in [(2, 0.4), (2, 1.0), (2, 2.0), (2, 4.0), (1, 2.0)]:
+        for k, t in [(2, 0.5), (2, 1.0), (2, 2.0), (2, 4.0), (1, 2.0)]:
             qc = T.build_circuit(k, t, measure=True)
             tq = transpile(qc, backend, optimization_level=3, seed_transpiler=3)
             c = sim.run(tq, shots=SHOTS, seed_simulator=int(1e5 * k + 1e3 * t)).result().get_counts()
