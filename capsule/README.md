@@ -81,6 +81,35 @@ pip install numpy scipy qiskit qiskit-aer qiskit-ibm-runtime
 
 Tested with Python 3.13, qiskit 2.6.2, qiskit-aer 0.18.4, qiskit-ibm-runtime 0.52.1, numpy 2.5.3 and scipy 1.18.1.
 
+### Running on a real IBM chip, free
+
+[HARDWARE_PLAN_v1.txt](HARDWARE_PLAN_v1.txt) (SHA-256 `9f35f25c33b7cdcbb3120b2ebe878578e55efffecbc171f7e2a6fd19b2be14dd`) fixes how the null test and the short-gap test run on IBM
+hardware and how they are analysed, before any hardware data exist. `experiments/run_hardware.py` implements it and
+will only use a free **Open Plan** instance (10 minutes of chip time per 28-day window). It refuses an account that
+names no instance or a paid one, sends a job only if its projected time fits the free time left with a 60 s margin,
+caps every job with `max_execution_time`, and sends nothing until you type `YES`.
+
+One-time setup: on IBM Quantum Platform, create an Open Plan instance (us-east) and copy your API key and the
+instance's CRN, then run in Python (the key stays on your computer):
+
+```python
+from qiskit_ibm_runtime import QiskitRuntimeService
+QiskitRuntimeService.save_account(channel="ibm_quantum_platform", token="<API key>",
+                                  instance="<Open Plan instance CRN>", set_as_default=True)
+```
+
+Then, from `experiments/`:
+
+```sh
+python run_hardware.py check        # free: checks account, plan, free time left, chip; sends nothing
+python run_hardware.py cost         # ~4,000 shots, a few seconds: measures chip time per shot
+python run_hardware.py null         # the A/B null test
+python run_hardware.py shortgap     # the short-gap test (this window if it fits, otherwise the next)
+```
+
+Add `--fake` to any of them to rehearse locally on IBM's simulated chip. `test_run_hardware.py` checks that the
+safeguards stop paid instances, unnamed instances and over-budget jobs.
+
 **ER = EPR and the wording rule.** In holographic models, entanglement is tied to spacetime geometry, and ER = EPR
 conjectures that entangled systems are joined by Einstein–Rosen bridges
 ([Maldacena & Susskind 2013](https://arxiv.org/abs/1306.0533)). The tests here do not test ER = EPR: they test one
