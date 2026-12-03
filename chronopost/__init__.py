@@ -1,6 +1,6 @@
 """chronopost: moving information through time.
 
-* ``chronopost.future``: real time-lock encryption (RSW puzzles).
+* ``chronopost.future``: real time-lock encryption (RSW puzzles and post-quantum hash chains).
 * ``chronopost.past``: simulations of backwards channels (Novikov, Deutsch).
 """
 

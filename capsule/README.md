@@ -83,17 +83,34 @@ pip install numpy scipy qiskit qiskit-aer qiskit-ibm-runtime
 
 Tested with Python 3.13, qiskit 2.6.2, qiskit-aer 0.18.4, qiskit-ibm-runtime 0.52.1, numpy 2.5.3 and scipy 1.18.1.
 
-### Running on a real IBM chip, free
+### Running on a real IBM chip, free, over three windows
 
-[HARDWARE_PLAN_v2.txt](HARDWARE_PLAN_v2.txt) (SHA-256 `b8dd81d15ce92ed6a670b2ff6a8a3b2fe1f0757923b0e84ba8153dd856004a72`) fixes how the null test and the short-gap test run on IBM
-hardware and how they are analysed, before any hardware data exist. It replaced
-[HARDWARE_PLAN_v1.txt](HARDWARE_PLAN_v1.txt) (SHA-256 `9f35f25c33b7cdcbb3120b2ebe878578e55efffecbc171f7e2a6fd19b2be14dd`) on the same day, after review and still before
-any hardware run; its section 9 lists the changes. `experiments/run_hardware.py` implements it and will only use a
-free **Open Plan** instance (10 minutes of chip time per 28-day window; since March 2026 active Open Plan users can
-also opt in to a one-time 180 extra minutes, and the runner reads whatever time IBM reports as left). It refuses an
-account that names no instance or one IBM doesn't report as free, measures the cost on the real chip and uses that
-same chip, sends a job only if its projected time fits the free time left with a 60 s margin, caps every job with
-`max_execution_time`, and sends nothing until you type `YES`.
+[HARDWARE_PLAN_v3.txt](HARDWARE_PLAN_v3.txt) (SHA-256 `6b96ddb08816708ef89b496fe9924b9eeb7e8306505ca31398f63fbfcceae705`) fixes how the null test and the short-gap test run on
+IBM hardware and how they are analysed, before any hardware data exist. It replaced
+[HARDWARE_PLAN_v2.txt](HARDWARE_PLAN_v2.txt) (SHA-256 `b8dd81d15ce92ed6a670b2ff6a8a3b2fe1f0757923b0e84ba8153dd856004a72`), which had replaced
+[HARDWARE_PLAN_v1.txt](HARDWARE_PLAN_v1.txt) (SHA-256 `9f35f25c33b7cdcbb3120b2ebe878578e55efffecbc171f7e2a6fd19b2be14dd`), all on 2 Dec 2026 and all before any hardware run;
+section 9 of v2 and of v3 lists what changed.
+
+The tests are spread over three 28-day windows, one test per window:
+
+| Window | Command | What runs |
+|---|---|---|
+| 1 | `cost`, then `null` | cost check (a few seconds), then the A/B null test |
+| 2 (28+ days later) | `shortgap --part 1` | short-gap test, gaps 0 and 300 µs |
+| 3 (28+ days later) | `shortgap --part 2` | short-gap test, gaps 20 and 100 µs |
+
+`experiments/run_hardware.py` is the only code that can send anything to IBM, and it stops before sending if any of
+these fail:
+- the account names one instance explicitly, IBM reports it as the free **Open Plan** (plan name contains "Open",
+  pricing type "free"), and nothing else (paygo, paid, trial, subscription, unknown) is accepted;
+- no test was sent in the previous 28 days (from the ledger `logs/hardware/ledger.jsonl`) and IBM reports no more than
+  30 s used in the current window, and the tests before it in the schedule have run;
+- the projected chip time, from a cost measured on the same real chip and multiplied by 1.5, is under 300 s (half the
+  free 10 minutes, whatever extra free time IBM may grant) and under the free time left minus 60 s;
+- every circuit of the test sits on the same physical qubits, and arms A and B compile to the same gates;
+- you type `YES` after seeing the chip, the shots and the projected time.
+
+Every job also carries `max_execution_time`, so IBM itself stops it at its cap (15 s for a cost check).
 
 One-time setup: on IBM Quantum Platform, create an Open Plan instance (us-east) and copy your API key and the
 instance's CRN, then run in Python (the key stays on your computer):
@@ -104,18 +121,16 @@ QiskitRuntimeService.save_account(channel="ibm_quantum_platform", token="<API ke
                                   instance="<Open Plan instance CRN>", set_as_default=True)
 ```
 
-Then, from `experiments/`:
+Then, from `experiments/`, start with the free check, which sends nothing:
 
 ```sh
-python run_hardware.py check        # free: checks account, plan, free time left, chip; sends nothing
-python run_hardware.py cost         # ~4,000 shots, a few seconds: measures chip time per shot
-python run_hardware.py null         # the A/B null test
-python run_hardware.py shortgap     # the short-gap test (this window if it fits, otherwise the next)
+python run_hardware.py check
 ```
 
-Add `--fake` to any of them to rehearse locally on IBM's simulated chip; rehearsal files go to `logs/hardware/rehearsal/`,
-which git ignores, and are never used by a real run. `test_run_hardware.py` checks that the safeguards stop paid,
-trial and unknown instances, unnamed instances, rehearsal costs and over-budget jobs.
+Add `--fake` to any command to rehearse locally on IBM's simulated chip; rehearsal files go to
+`logs/hardware/rehearsal/`, which git ignores and a real run never reads. `test_run_hardware.py` checks the safeguards:
+paid, trial and unknown instances, unnamed instances, rehearsal costs, the 300 s ceiling, the one-test-per-window rule
+and the shared qubit placement.
 
 **ER = EPR and the wording rule.** In holographic models, entanglement is tied to spacetime geometry, and ER = EPR
 conjectures that entangled systems are joined by Einstein–Rosen bridges

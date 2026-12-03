@@ -68,24 +68,68 @@ def test_open_plan_is_accepted_and_pinned():
     assert info["plan"] == "Open" and FakeQRS.constructed_with[-1] == "crn:open"
 
 
-def test_budget_refusals():
+def test_budget_and_ceiling():
     per_shot = 4e-4                                     # 0.4 ms per shot
-    assert RH.fit_null(1000, per_shot) == RH.NULL_SHOTS
-    small = RH.fit_null(60, per_shot)                   # 60 s fits fewer shots, not below the minimum
+    assert RH.budget(10_800) == RH.TEST_CEILING         # a large bonus allowance never lifts the 300 s ceiling
+    assert RH.budget(200) == 140                        # free time left minus the 60 s margin
+    assert RH.fit_null(RH.budget(600), per_shot) == RH.NULL_SHOTS   # 240 s projected, under 300
+    small = RH.fit_null(60, per_shot)
     assert small is not None and RH.MIN_SHOTS <= small < RH.NULL_SHOTS
     assert RH.fit_null(10, per_shot) is None            # below the minimum: wait, don't run
-    gaps, per_arm = RH.fit_gap(10, per_shot)
-    assert gaps is None
-    gaps, per_arm = RH.fit_gap(1000, per_shot)
-    assert gaps == RH.GAPS_US and per_arm == RH.GAP_SHOTS
+    assert RH.fit_gap(10, per_shot, [0, 300]) is None
+    m = RH.fit_gap(RH.TEST_CEILING, per_shot, [0, 300])
+    assert m is not None and sum(RH.projected(2 * m, per_shot, g * 1e-6) for g in (0, 300)) <= RH.TEST_CEILING
 
 
-def test_job_refused_when_projection_exceeds_remaining(monkeypatch):
+def _usage(rem, consumed):
     class S:
-        def usage(self): return {"usage_remaining_seconds": 100}
-    args = types.SimpleNamespace(fake=True)
-    with pytest.raises(SystemExit, match="exceeds the free time left"):
-        RH.run_job(args, None, S(), "X", [], est=50)    # 50 > 100 - 60 margin
+        def usage(self): return {"usage_remaining_seconds": rem, "usage_consumed_seconds": consumed}
+    return S()
+
+
+def test_job_refused_above_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    args = types.SimpleNamespace(fake=False)
+    with pytest.raises(SystemExit, match="above the limit"):
+        RH.run_test(args, None, _usage(600, 2), "null", "X", [], est=301)     # over the 300 s ceiling
+    with pytest.raises(SystemExit, match="above the limit"):
+        RH.run_test(args, None, _usage(100, 2), "null", "X", [], est=50)      # over 100 - 60 margin
+
+
+def test_one_test_per_window(tmp_path, monkeypatch):
+    import json
+    from datetime import datetime, timedelta, timezone
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    args = types.SimpleNamespace(fake=False)
+    RH.window_check(args, 2.0, "null")                  # empty ledger, only a cost check used: allowed
+    with pytest.raises(SystemExit, match="more than a cost check"):
+        RH.window_check(args, 45.0, "null")             # IBM shows other use in this window
+    with pytest.raises(SystemExit, match="more than a cost check"):
+        RH.window_check(args, float("nan"), "null")     # no usage figure: refuse
+    t = datetime.now(timezone.utc) - timedelta(days=3)
+    (tmp_path / "ledger.jsonl").write_text(json.dumps({"kind": "null", "status": "done", "utc": t.isoformat()}) + "\n")
+    with pytest.raises(SystemExit, match="already sent"):
+        RH.window_check(args, 2.0, "shortgap", 1)       # a test 3 days ago blocks the next
+    old = datetime.now(timezone.utc) - timedelta(days=29)
+    (tmp_path / "ledger.jsonl").write_text(json.dumps({"kind": "null", "status": "done", "utc": old.isoformat()}) + "\n")
+    RH.window_check(args, 2.0, "shortgap", 1)           # 29 days later: allowed
+    with pytest.raises(SystemExit, match="part 1 runs before part 2"):
+        RH.window_check(args, 2.0, "shortgap", 2)
+    (tmp_path / "ledger.jsonl").write_text("")
+    with pytest.raises(SystemExit, match="null test runs first"):
+        RH.window_check(args, 2.0, "shortgap", 1)
+    (tmp_path / "ledger.jsonl").write_text(json.dumps({"kind": "null", "status": "sending", "utc": t.isoformat()}) + "\n")
+    with pytest.raises(SystemExit, match="already sent"):
+        RH.window_check(args, 2.0, "null")              # even an unconfirmed send counts
+
+
+def test_same_qubits_for_every_circuit():
+    from qiskit_ibm_runtime.fake_provider import FakeTorino
+    import lab_null_test as N, short_gap_capsule as G
+    (a, b), q = RH.compile_same_layout(FakeTorino(), [N.build("A"), N.build("B")])
+    assert list(a.layout.final_index_layout()) == list(b.layout.final_index_layout()) == q
+    circs, q2 = RH.compile_same_layout(FakeTorino(), [G.build(x, g) for g in (0, 300) for x in "AB"])
+    assert len({tuple(c.layout.final_index_layout()) for c in circs}) == 1
 
 
 @pytest.mark.parametrize("pricing", ["paygo", "trial", "subscription", "unknown", ""])

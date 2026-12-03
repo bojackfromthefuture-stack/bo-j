@@ -3,7 +3,7 @@ Short-gap entanglement time capsule on current hardware (Qiskit dynamic circuits
 
 One shot = one slot:
   1. Bell pair (B, F). B is measured at once: the INBOX bit r.
-  2. F is stored for a gap T (delay; on hardware add dynamical decoupling).
+  2. F is stored for a gap T (a plain delay; the hardware plan keeps dynamical decoupling off in both arms).
   3. "Future" step: a quantum random bit m is drawn and written into M; Bell measurement of (M, F) -> o.
   4. Flag: arm A fires when o != 00 (correlated with failure); arm B fires on two fresh coins != 00.
 Statistics

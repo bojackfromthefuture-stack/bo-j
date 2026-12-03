@@ -1,0 +1,77 @@
+ENTANGLEMENT TIME CAPSULE - HARDWARE PLAN v3 (IBM QUANTUM, OPEN PLAN, SPREAD OVER WINDOWS)
+
+Written 2 Dec 2026, replacing v2 the same day, before any circuit of this project has run on quantum
+hardware. It fixes how the two small experiments in experiments/ run on a real IBM chip and how their data
+are analysed. The runner, experiments/run_hardware.py, implements it and records this file's SHA-256 with
+every result. v3 spreads the tests over three 28-day windows and puts a hard ceiling on every job.
+
+1. Account and cost
+   Only an IBM Quantum instance on the free Open Plan is used. The runner refuses an account that names no
+   instance, and any instance whose plan name lacks "Open" or whose pricing type IBM does not report as
+   "free". No test job may use more than 300 s of chip time, half of the plan's free 10 minutes per 28-day
+   rolling window, whatever extra free time IBM may report. Every job carries a max_execution_time cap
+   (15 s for a cost check), is sent only if its projected time fits under its cap and inside the free time
+   left minus a 60 s margin, and is sent only after the operator types YES.
+
+2. Schedule, chip and compilation
+   One test per 28-day window, in this order:
+     window 1: cost check, then the null test (section 4)
+     window 2: short-gap test, part 1: gaps of 0 and 300 microseconds (section 5)
+     window 3: short-gap test, part 2: gaps of 20 and 100 microseconds (section 5)
+   A test is sent only if this project's ledger of real jobs shows no test in the previous 28 days, if IBM
+   reports no more than 30 s used in the current window (a cost check's worth), and if the tests before it
+   in the schedule have run. A cost check may be repeated in any window.
+   The chip is the operational IBM backend with dynamic circuits and at least 7 qubits that has the fewest
+   queued jobs when the cost check runs; the tests use that same chip, or a new cost check is run on another
+   chip first. Circuits are compiled with Qiskit's transpiler, optimization level 1, seed 7, and every
+   circuit of a test is placed on the same physical qubits as the first; if the placement differs, or arms
+   A and B compile to different gates, nothing is sent. Dynamical decoupling and twirling are off, so both
+   arms run with identical, plain timing. The chip name, job IDs, two-qubit gate counts and qubits are
+   recorded.
+
+3. Cost check
+   One job of 2 x 2,000 shots of the null-test circuits measures chip time per shot on the real chip. That
+   figure, which includes the job's fixed overhead and so errs high, is multiplied by 1.5 for every
+   projection. If IBM reports no chip time for the job, nothing more is sent. A rehearsal's assumed cost is
+   never used for a real run. The cost-check shots measure cost only and are never part of a result.
+
+4. Null test (lab_null_test.py circuits)
+   200,000 shots per arm, sent as one job of alternating 10,000-shot pubs (A, B, A, B, ...), so slow drift
+   in the chip affects both arms alike.
+   Primary statistic: Delta = P_A(00) - P_B(00), with its standard error, and the 95% one-sided upper
+   limit on eps in the presence x coupling model, exactly as lab_null_test.bound() computes it.
+   Secondary: the rate at which Bob's earlier record matches the description, per arm.
+   Ordinary quantum mechanics predicts Delta = 0 and a match rate of 0.5 in both arms.
+
+5. Short-gap test (short_gap_capsule.py circuits)
+   Two parts of two gaps each (section 2); 100,000 shots per arm per gap, one job per part, alternating
+   10,000-shot pubs within each gap.
+   Statistics per gap: Delta P(o=00) between arms with its standard error; Delta match(r, m) between arms
+   with its standard error; and the memory channel g = 2 (1 - c), where c is the hand-post-selected match
+   averaged over both arms. Ordinary quantum mechanics predicts both Deltas = 0; g measures how much the
+   stored qubit fades.
+
+6. If a test does not fit
+   Shots per arm (per gap) are reduced in steps of 10,000 down to 50,000 until the projection fits under the
+   job's cap; below that the test waits for a later window. A test is never split across windows.
+   Reductions depend only on the cost check, never on any result.
+
+7. Reading the results
+   |z| < 5: reported as a null result with its limits, within the model above. The circuits contain no time
+   loop; the tests bound one simple model of a post-selection effect, not every possible one.
+   |z| >= 5: a candidate anomaly, not a finding. It must be repeated in a new job on a different chip, or
+   the same chip on another day, in a later window, and any hardware asymmetry between the arms must be
+   ruled out first.
+
+8. Records
+   Raw counts per pub, job IDs (including the cost check's), chip, qubits, two-qubit gate counts, chip time
+   used and this file's hash are saved to logs/hardware/ and committed with the results, together with the
+   ledger of every real job sent. Rehearsals on the simulated chip are kept apart and never committed.
+
+9. Changes from v2 (no hardware data existed for any version)
+   - The tests are spread over three 28-day windows, one test per window, enforced from the ledger and
+     from IBM's usage report; the short-gap test is split into two parts.
+   - Every test job is capped at 300 s, whatever free time IBM reports.
+   - Every circuit of a test is placed on the same physical qubits, and arms A and B must compile to the
+     same gates; v2 compiled the arms separately.
+   - The short-gap match difference now carries its own standard error, computed from the counts.

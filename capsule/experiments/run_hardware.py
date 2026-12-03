@@ -1,28 +1,33 @@
 """
-Run the two small capsule experiments on a real IBM quantum chip, under HARDWARE_PLAN_v2.txt,
-without ever spending money.
+Run the two small capsule experiments on a real IBM quantum chip, under HARDWARE_PLAN_v3.txt,
+spread over several 28-day windows and without ever spending money.
 
-  python run_hardware.py check              # free: account, plan, remaining time, chip, circuits. No jobs.
-  python run_hardware.py cost               # ~4,000 shots (a few seconds) to measure chip time per shot
-  python run_hardware.py null               # the A/B null test
-  python run_hardware.py shortgap           # the short-gap capsule test
-  python run_hardware.py analyse FILE.json  # re-analyse saved raw data, offline
+  python run_hardware.py check                     # free: account, plan, free time, chip, ledger. No jobs.
+  python run_hardware.py cost                      # ~4,000 shots (a few seconds): chip time per shot
+  python run_hardware.py null                      # window 1: the A/B null test
+  python run_hardware.py shortgap --part 1         # window 2: short-gap test, gaps 0 and 300 us
+  python run_hardware.py shortgap --part 2         # window 3: short-gap test, gaps 20 and 100 us
+  python run_hardware.py analyse FILE.json         # re-analyse saved raw data, offline
 
 Safeguards (each one stops the script before anything is sent):
-  1. The account must name one instance explicitly, and that instance must be on the free Open Plan:
-     its plan name must contain "Open" and IBM must report its pricing type as "free". Anything else
-     (paygo, paid, trial, subscription, unknown) is refused.
-  2. The time a job may use is projected from a cost check measured on the same real chip, conservatively,
-     and the job is sent only if it fits inside the remaining free allowance with a 60 s margin. A
-     rehearsal (--fake) cost is never used for a real run.
-  3. Every job carries max_execution_time, so IBM itself stops it at the cap.
-  4. Nothing is sent until you type YES after seeing the projected chip time.
+  1. Open Plan only. The account must name one instance explicitly; its plan name must contain "Open" and
+     IBM must report its pricing type as "free". Anything else (paygo, paid, trial, subscription, unknown)
+     is refused.
+  2. One test per 28-day window. Before a test is sent, the ledger of this project's real jobs
+     (logs/hardware/ledger.jsonl) must show no test in the last 28 days, and IBM must report that no more
+     than a cost check's worth of time (30 s) has been used in the current window.
+  3. A hard ceiling of 300 s of chip time per test job, half of the free 10 minutes, whatever IBM reports
+     as left. Projections use a cost measured on the same real chip, multiplied by 1.5; the job is sent
+     only if the projection fits under the ceiling and inside the free time left minus a 60 s margin.
+  4. Every job carries max_execution_time (IBM stops it at the cap). A cost check is capped at 15 s.
+  5. Both arms, and every circuit of a test, run on the same physical qubits, or nothing is sent.
+  6. Nothing is sent until you type YES after seeing the chip, the shots and the projected time.
 
 Add --fake to rehearse any mode locally on IBM's simulated Heron chip (no account, no cost). Rehearsal
-output goes to logs/hardware/rehearsal/, which git ignores, never to the real results folder.
+files go to logs/hardware/rehearsal/, which git ignores; a real run never reads them.
 """
 import argparse, hashlib, json, os, sys, time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -30,18 +35,23 @@ sys.path.insert(0, HERE)
 import lab_null_test as NULL                      # noqa: E402
 import short_gap_capsule as GAP                   # noqa: E402
 
-PLAN_FILE = os.path.join(HERE, "..", "HARDWARE_PLAN_v2.txt")
+PLAN_NAME = "HARDWARE_PLAN_v3.txt"
+PLAN_FILE = os.path.join(HERE, "..", PLAN_NAME)
 REAL_DIR = os.path.join(HERE, "..", "logs", "hardware")
 FAKE_DIR = os.path.join(REAL_DIR, "rehearsal")
 FREE_SECONDS = 600            # Open Plan: 10 minutes per 28-day rolling window
+WINDOW = timedelta(days=28)
 MARGIN = 60                   # never plan to use the last minute
+TEST_CEILING = 300            # hard cap on any test job, seconds of chip time (plan section 1)
+COST_CAP = 15                 # cap on the cost-check job
+COST_ALLOWANCE = 30           # IBM-reported use in the window that still counts as "only a cost check"
 PUB_SHOTS = 10_000            # shots per pub; arms alternate pub by pub
 NULL_SHOTS = 200_000          # per arm (plan section 4)
 GAP_SHOTS = 100_000           # per arm per gap (plan section 5)
-GAPS_US = [0, 20, 100, 300]
+GAP_PARTS = {1: [0, 300], 2: [20, 100]}
 MIN_SHOTS = 50_000            # smallest reduced run the plan allows, per arm (per gap)
 COST_SHOTS = 2_000            # per arm in the cost check
-SAFETY = 1.5                  # projections are multiplied by this before comparing with the budget
+SAFETY = 1.5                  # projections are multiplied by this
 SEED = 7
 
 
@@ -54,9 +64,8 @@ def plan_hash():
 def connect(instance=None):
     """Return (service, info). Refuse anything that is not an explicit Open Plan instance."""
     from qiskit_ibm_runtime import QiskitRuntimeService
-    saved = QiskitRuntimeService.saved_accounts()
-    if not saved:
-        sys.exit("No saved IBM account. Run once:\n  from qiskit_ibm_runtime import QiskitRuntimeService\n"
+    if not QiskitRuntimeService.saved_accounts():
+        sys.exit("No saved IBM account. Run once in Python:\n  from qiskit_ibm_runtime import QiskitRuntimeService\n"
                  "  QiskitRuntimeService.save_account(channel='ibm_quantum_platform', token='<API key>',\n"
                  "                                    instance='<Open Plan instance CRN>', set_as_default=True)")
     probe = QiskitRuntimeService(instance=instance) if instance else QiskitRuntimeService()
@@ -66,31 +75,34 @@ def connect(instance=None):
                  "account, including a paid one. Save the account again with instance='<Open Plan CRN>'.")
     entry = next((i for i in probe.instances() if i.get("crn") == crn), None)
     if entry is None:
-        sys.exit(f"STOP: instance {crn} was not found on this account.")
+        sys.exit("STOP: the account's instance was not found among this account's instances.")
     plan, pricing = str(entry.get("plan", "")), str(entry.get("pricing_type", ""))
     print(f"instance: {entry.get('name')}  plan: {plan!r}  pricing: {pricing!r}")
     if "open" not in plan.lower() or pricing.strip().lower() != "free":
         sys.exit("STOP: this instance is not confirmed as the free Open Plan (plan name must contain 'Open' and\n"
-                 "pricing must be 'free'). Nothing was sent. Use an Open Plan instance.")
-    service = QiskitRuntimeService(instance=crn)
-    return service, {"instance_name": entry.get("name"), "plan": plan, "pricing_type": pricing}
+                 "pricing must be 'free'). Nothing was sent. Do not work around this check.")
+    return QiskitRuntimeService(instance=crn), {"instance_name": entry.get("name"), "plan": plan, "pricing_type": pricing}
 
 
-def remaining_seconds(service):
+def usage(service):
+    """(remaining, consumed) seconds in the current 28-day window, as IBM reports them."""
     u = service.usage()
+    consumed = u.get("usage_consumed_seconds")
+    if consumed is None and u.get("usage_consumed_ru") is not None:
+        consumed = float(u["usage_consumed_ru"]) * 60                 # 1 RU = 1 minute of QPU time
     if "usage_remaining_seconds" in u:
         rem = float(u["usage_remaining_seconds"])
     elif "usage_remaining_ru" in u:
-        rem = float(u["usage_remaining_ru"]) * 60          # 1 RU = 1 minute of QPU time
+        rem = float(u["usage_remaining_ru"]) * 60
     else:
-        rem = FREE_SECONDS - float(u.get("usage_consumed_seconds", FREE_SECONDS))
-    print(f"free chip time left in this 28-day window: {rem:.0f} s  (raw usage report: {u})")
-    return rem
+        rem = FREE_SECONDS - float(consumed if consumed is not None else FREE_SECONDS)
+    consumed = float(consumed) if consumed is not None else float("nan")
+    print(f"IBM reports for this 28-day window: {consumed:.0f} s used, {rem:.0f} s of free chip time left")
+    return rem, consumed
 
 
 def pick_backend(service, name=None):
-    cands = [b for b in service.backends(min_num_qubits=7, dynamic_circuits=True, operational=True,
-                                         simulator=False)]
+    cands = list(service.backends(min_num_qubits=7, dynamic_circuits=True, operational=True, simulator=False))
     if name is not None:
         cands = [b for b in cands if b.name == name]
         if not cands:
@@ -104,12 +116,12 @@ def pick_backend(service, name=None):
 
 
 class FakeService:
-    """--fake: IBM's simulated Heron chip, a pretend Open Plan instance with a full allowance."""
-    def __init__(self, remaining=FREE_SECONDS):
-        self.remaining = remaining
+    """--fake: a pretend Open Plan instance with the given free time, for rehearsals."""
+    def __init__(self, remaining=FREE_SECONDS, consumed=0.0):
+        self.remaining, self.consumed = remaining, consumed
 
     def usage(self):
-        return {"usage_remaining_seconds": self.remaining, "note": "fake"}
+        return {"usage_remaining_seconds": self.remaining, "usage_consumed_seconds": self.consumed}
 
 
 def out_dir(args):
@@ -120,26 +132,84 @@ def setup(args, chip=None):
     if args.fake:
         from qiskit_ibm_runtime.fake_provider import FakeTorino
         print("REHEARSAL on IBM's simulated chip (FakeTorino): nothing is sent to IBM, nothing is used.")
-        return FakeService(args.fake_remaining), FakeTorino(), {"plan": "fake", "pricing_type": "fake"}
+        return FakeService(args.fake_remaining, args.fake_consumed), FakeTorino(), {"plan": "fake", "pricing_type": "fake"}
     service, info = connect(args.instance)
     return service, pick_backend(service, chip), info
 
 
+# ------------------------------------------------------------------------------------------ ledger ---
+def ledger_path(args):
+    return os.path.join(out_dir(args), "ledger.jsonl")
+
+
+def ledger(args):
+    p = ledger_path(args)
+    if not os.path.exists(p):
+        return []
+    with open(p) as f:
+        return [json.loads(l) for l in f if l.strip()]
+
+
+def ledger_add(args, **entry):
+    os.makedirs(out_dir(args), exist_ok=True)
+    entry["utc"] = datetime.now(timezone.utc).isoformat()
+    with open(ledger_path(args), "a") as f:
+        f.write(json.dumps(entry) + "\n")
+
+
+def stop(args, msg):
+    """Stop a real run; in a rehearsal, say where a real run would stop and carry on."""
+    if args.fake:
+        print("(rehearsal) a real run would stop here: " + msg.replace("\n", " "))
+    else:
+        sys.exit(msg)
+
+
+def window_check(args, consumed, kind, part=None):
+    """Plan section 2: at most one test per 28-day window, in the order null, short-gap 1, short-gap 2."""
+    now = datetime.now(timezone.utc)
+    recent = [e for e in ledger(args) if e.get("kind") in ("null", "shortgap")
+              and now - datetime.fromisoformat(e["utc"]) < WINDOW]
+    if recent:
+        last = max(datetime.fromisoformat(e["utc"]) for e in recent)
+        stop(args, f"STOP: a test was already sent on {last:%Y-%m-%d %H:%M} UTC. Plan section 2 allows one test per\n"
+                   f"28-day window; the next is allowed from {last + WINDOW:%Y-%m-%d %H:%M} UTC.")
+    if not np.isfinite(consumed) or consumed > COST_ALLOWANCE:
+        stop(args, f"STOP: IBM reports {consumed:.0f} s already used in this window, more than a cost check (or no\n"
+                   f"figure at all). Plan section 2 runs a test only in a window with no other use.")
+    done = [e for e in ledger(args) if e.get("status") == "done"]
+    if kind == "shortgap" and not any(e.get("kind") == "null" for e in done):
+        stop(args, "STOP: the null test runs first (plan section 2).")
+    if kind == "shortgap" and part == 2 and not any(e.get("kind") == "shortgap" and e.get("part") == 1 for e in done):
+        stop(args, "STOP: short-gap part 1 runs before part 2 (plan section 2).")
+
+
 # ---------------------------------------------------------------------------------------- circuits ---
-def transpiled(backend, builder, *a):
+def compile_same_layout(backend, circuits):
+    """Transpile every circuit onto the same physical qubits; stop if that fails (plan section 2)."""
     from qiskit import transpile
-    return transpile(builder(*a), backend, optimization_level=1, seed_transpiler=SEED)
+    first = transpile(circuits[0], backend, optimization_level=1, seed_transpiler=SEED)
+    layout = first.layout.initial_index_layout(filter_ancillas=True)
+    out = [first] + [transpile(c, backend, optimization_level=1, seed_transpiler=SEED, initial_layout=layout)
+                     for c in circuits[1:]]
+    finals = {tuple(c.layout.final_index_layout()) for c in out}
+    if len(finals) != 1:
+        sys.exit(f"STOP: the circuits did not all compile onto the same qubits ({finals}). Nothing was sent.")
+    for a, b in zip(out[0::2], out[1::2]):                 # circuits come in (arm A, arm B) pairs
+        if a.count_ops() != b.count_ops():
+            sys.exit(f"STOP: arms A and B compiled to different gates ({dict(a.count_ops())} vs "
+                     f"{dict(b.count_ops())}). Nothing was sent.")
+    return out, list(finals.pop())
 
 
 def two_qubit_count(qc):
-    ops = qc.count_ops()
-    return sum(v for k, v in ops.items() if k in ("cz", "ecr", "cx", "rzz"))
+    return sum(v for k, v in qc.count_ops().items() if k in ("cz", "ecr", "cx", "rzz"))
 
 
 def sampler_for(backend, cap_seconds):
     from qiskit_ibm_runtime import SamplerV2
     s = SamplerV2(mode=backend)
-    s.options.max_execution_time = max(1, int(np.ceil(cap_seconds)))
+    s.options.max_execution_time = max(1, int(np.floor(cap_seconds)))
     s.options.dynamical_decoupling.enable = False          # identical, plain timing in both arms
     s.options.twirling.enable_gates = False
     s.options.twirling.enable_measure = False
@@ -156,18 +226,25 @@ def counts_from(pub_result, circuit):
     return out
 
 
-def job_seconds(job):
-    try:
-        u = job.metrics().get("usage", {})
-        for k in ("quantum_seconds", "qpu_charge_time_seconds", "seconds"):
-            if k in u and u[k] is not None:
-                return float(u[k])
-    except Exception:
-        pass
-    try:
-        return float(job.usage())
-    except Exception:
-        return float("nan")
+def job_seconds(job, wait=True):
+    """Chip time IBM reports for a finished job; polls briefly because the figure can appear late."""
+    for _ in range(7 if wait else 1):
+        try:
+            u = job.metrics().get("usage", {}) or {}
+            for k in ("quantum_seconds", "qpu_charge_time_seconds", "seconds"):
+                if u.get(k):
+                    return float(u[k])
+        except Exception:
+            pass
+        try:
+            v = job.usage()
+            if v:
+                return float(v)
+        except Exception:
+            pass
+        if wait:
+            time.sleep(10)
+    return float("nan")
 
 
 def confirm(text, args):
@@ -206,75 +283,77 @@ def projected(shots_total, per_shot, extra_per_shot=0.0):
     return SAFETY * shots_total * (per_shot + extra_per_shot)
 
 
-def fit_null(budget, per_shot):
+def budget(rem):
+    return min(TEST_CEILING, rem - MARGIN)
+
+
+def fit_null(limit, per_shot):
     for per_arm in range(NULL_SHOTS, MIN_SHOTS - 1, -PUB_SHOTS):
-        if projected(2 * per_arm, per_shot) <= budget:
+        if projected(2 * per_arm, per_shot) <= limit:
             return per_arm
     return None
 
 
-def fit_gap(budget, per_shot):
-    for gaps in ([0, 20, 100, 300], [0, 100, 300], [0, 300]):  # plan section 6: fewer shots first, then drop 20, then 100
-        for per_arm in range(GAP_SHOTS, MIN_SHOTS - 1, -PUB_SHOTS):
-            cost = sum(projected(2 * per_arm, per_shot, g * 1e-6) for g in gaps)
-            if cost <= budget:
-                return gaps, per_arm
-    return None, None
+def fit_gap(limit, per_shot, gaps):
+    for per_arm in range(GAP_SHOTS, MIN_SHOTS - 1, -PUB_SHOTS):
+        if sum(projected(2 * per_arm, per_shot, g * 1e-6) for g in gaps) <= limit:
+            return per_arm
+    return None
 
 
 # ------------------------------------------------------------------------------------------- modes ---
 def mode_check(args):
     service, backend, info = setup(args)
-    rem = remaining_seconds(service)
-    for arm in "AB":
-        print(f"null test arm {arm}: {two_qubit_count(transpiled(backend, NULL.build, arm))} two-qubit gates")
-    for g in GAPS_US:
-        print(f"short-gap {g:>3} us, arm A: {two_qubit_count(transpiled(backend, GAP.build, 'A', g))} two-qubit gates")
-    print(f"\nplan: HARDWARE_PLAN_v2.txt sha256 {plan_hash()[:16]}...  Nothing was sent. Next: python run_hardware.py cost")
-    return rem
+    rem, consumed = usage(service)
+    (ca, cb), q = compile_same_layout(backend, [NULL.build("A"), NULL.build("B")])
+    print(f"null test: {two_qubit_count(ca)} / {two_qubit_count(cb)} two-qubit gates (A / B), qubits {q}")
+    gap_circs, q2 = compile_same_layout(backend, [GAP.build(a, g) for g in (0, 20, 100, 300) for a in "AB"])
+    print(f"short-gap test: {[two_qubit_count(c) for c in gap_circs]} two-qubit gates, all on qubits {q2}")
+    done = [e for e in ledger(args) if e.get("status") == "done"]
+    print(f"ledger: {len(done)} finished real jobs: " + ", ".join(f"{e['kind']} {e['utc'][:10]}" for e in done))
+    print(f"plan: {PLAN_NAME} sha256 {plan_hash()[:16]}...  Nothing was sent.")
 
 
 def mode_cost(args):
     service, backend, info = setup(args)
-    rem = remaining_seconds(service)
-    if rem - MARGIN < 15:
-        sys.exit("STOP: less than 75 s of free time left; wait for the 28-day window to roll on.")
-    circs = [transpiled(backend, NULL.build, arm) for arm in "AB"]
-    cap = 15
+    rem, _ = usage(service)
+    if rem - MARGIN < COST_CAP:
+        sys.exit("STOP: too little free time left for even a cost check; wait for the window to roll on.")
+    circs, qubits = compile_same_layout(backend, [NULL.build("A"), NULL.build("B")])
     confirm(f"COST CHECK on {getattr(backend, 'name', backend)}: {2 * COST_SHOTS:,} shots of the null-test circuits.\n"
-            f"Expected about 1-3 s of chip time; IBM stops it at {cap} s. Free time left: {rem:.0f} s.\n"
+            f"Expected 1-3 s of chip time; IBM stops it at {COST_CAP} s. Free time left: {rem:.0f} s.\n"
             f"These shots only measure cost; they are not part of any result (plan section 3).", args)
-    s = sampler_for(backend, cap)
+    s = sampler_for(backend, COST_CAP)
+    ledger_add(args, kind="cost", status="sending", backend=getattr(backend, "name", "fake"), cap=COST_CAP)
     job = s.run([(c, None, COST_SHOTS) for c in circs])
+    ledger_add(args, kind="cost", status="sent", job_id=job.job_id())
     print(f"job {job.job_id()} sent; waiting...")
     job.result()
-    used = job_seconds(job)
-    measured = np.isfinite(used) and used > 0
+    used = job_seconds(job, wait=not args.fake)
+    measured = bool(np.isfinite(used) and used > 0)
+    ledger_add(args, kind="cost", status="done", job_id=job.job_id(), chip_seconds=used if measured else None)
     if not measured:
         if not args.fake:
             sys.exit(f"STOP: IBM reported no chip time for job {job.job_id()}, so the cost is unknown. Nothing more\n"
                      "will be sent. Check the job's usage on IBM Quantum Platform before trying again.")
-        used = 2 * COST_SHOTS * 4e-4               # rehearsal only: an ASSUMED 0.4 ms per shot
-    per_shot = used / (2 * COST_SHOTS)             # includes fixed job overhead: errs on the high side
-    rec = dict(backend=getattr(backend, "name", "fake"), job_id=job.job_id(), shots=2 * COST_SHOTS,
-               chip_seconds=used, per_shot_seconds=per_shot, measured=bool(measured),
+        used = 2 * COST_SHOTS * 4e-4                   # rehearsal only: an ASSUMED 0.4 ms per shot
+    per_shot = used / (2 * COST_SHOTS)                 # includes fixed job overhead: errs on the high side
+    rec = dict(backend=getattr(backend, "name", "fake"), job_id=job.job_id(), shots=2 * COST_SHOTS, qubits=qubits,
+               chip_seconds=used, per_shot_seconds=per_shot, measured=measured,
                measured_utc=datetime.now(timezone.utc).isoformat(), fake=bool(args.fake))
     os.makedirs(out_dir(args), exist_ok=True)
     with open(os.path.join(out_dir(args), "cost.json"), "w") as f:
         json.dump(rec, f, indent=1)
-    budget = rem - used - MARGIN
-    null_full = projected(2 * NULL_SHOTS, per_shot)
-    gap_full = sum(projected(2 * GAP_SHOTS, per_shot, g * 1e-6) for g in GAPS_US)
     label = "measured" if measured else "ASSUMED for the rehearsal, not measured"
     print(f"\ncost check: {used:.1f} s of chip time ({label}) -> {per_shot * 1e3:.3f} ms per shot (upper estimate)")
-    print(f"projected (x{SAFETY} safety): null test {null_full:.0f} s, short-gap test {gap_full:.0f} s; "
-          f"free time left after margin: {budget:.0f} s")
-    n = fit_null(budget, per_shot)
-    print("null test:", f"fits at {n:,} shots per arm" if n else "does not fit in this window")
-    if n:
-        gaps, per = fit_gap(budget - projected(2 * n, per_shot), per_shot)
-        print("short-gap test after it:", f"fits with gaps {gaps} at {per:,} shots per arm" if gaps
-              else "does not fit in this window; run it in the next one")
+    print(f"projected with x{SAFETY} safety, against the {TEST_CEILING} s ceiling per test:")
+    n = fit_null(TEST_CEILING, per_shot)
+    print(f"  window 1, null test: " + (f"{n:,} shots per arm, {projected(2 * n, per_shot):.0f} s" if n else "does not fit"))
+    for part, gaps in GAP_PARTS.items():
+        m = fit_gap(TEST_CEILING, per_shot, gaps)
+        print(f"  window {part + 1}, short-gap part {part} (gaps {gaps} us): " +
+              (f"{m:,} shots per arm per gap, {sum(projected(2 * m, per_shot, g * 1e-6) for g in gaps):.0f} s"
+               if m else "does not fit"))
 
 
 def interleaved_pubs(circ_a, circ_b, per_arm):
@@ -285,73 +364,92 @@ def interleaved_pubs(circ_a, circ_b, per_arm):
     return pubs, arms
 
 
-def run_job(args, backend, service, label, pubs, est):
-    rem = remaining_seconds(service)
-    if est > rem - MARGIN:
-        sys.exit(f"STOP: projected {est:.0f} s exceeds the free time left ({rem:.0f} s) minus the {MARGIN} s margin.")
-    cap = min(rem - MARGIN, est)
+def run_test(args, backend, service, kind, label, pubs, est, part=None):
+    rem, consumed = usage(service)
+    window_check(args, consumed, kind, part)
+    if est > budget(rem):
+        sys.exit(f"STOP: projected {est:.0f} s is above the limit of {budget(rem):.0f} s (the {TEST_CEILING} s ceiling,\n"
+                 f"or the free time left minus {MARGIN} s). Nothing was sent.")
+    cap = min(budget(rem), est)
     shots = sum(p[2] for p in pubs)
     confirm(f"{label} on {getattr(backend, 'name', backend)}: {shots:,} shots in {len(pubs)} alternating pubs.\n"
             f"Projected chip time (with x{SAFETY} safety): {est:.0f} s. IBM stops it at {cap:.0f} s.\n"
-            f"Free time left: {rem:.0f} s. The Open Plan is free; this cannot be charged.", args)
+            f"Free time left: {rem:.0f} s of the free Open Plan allowance; this cannot be charged.", args)
     s = sampler_for(backend, cap)
+    ledger_add(args, kind=kind, part=part, status="sending", backend=getattr(backend, "name", "fake"),
+               cap=cap, projected=est)
     job = s.run(pubs)
+    ledger_add(args, kind=kind, part=part, status="sent", job_id=job.job_id())
     print(f"job {job.job_id()} sent; waiting (queue times vary)...")
-    res = job.result()
-    return job, res, cap
+    try:
+        res = job.result()
+    except Exception as e:
+        ledger_add(args, kind=kind, part=part, status="failed", job_id=job.job_id(), error=str(e)[:300])
+        sys.exit(f"The job did not complete ({e}). It counts as this window's test; nothing more will be sent.")
+    used = job_seconds(job, wait=not args.fake)
+    ledger_add(args, kind=kind, part=part, status="done", job_id=job.job_id(),
+               chip_seconds=used if np.isfinite(used) else None)
+    return job, res, cap, used
 
 
 def mode_null(args):
     cost = load_cost(args)
     service, backend, info = setup(args, chip=None if args.fake else cost["backend"])
-    per_arm = fit_null(remaining_seconds(service) - MARGIN, cost["per_shot_seconds"])
+    rem, _ = usage(service)
+    per_arm = fit_null(budget(rem), cost["per_shot_seconds"])
     if not per_arm:
-        sys.exit("STOP: the null test does not fit in the free time left (plan section 6). Try after the window rolls.")
-    ca, cb = (transpiled(backend, NULL.build, arm) for arm in "AB")
+        sys.exit("STOP: the null test does not fit (plan section 6). Nothing was sent.")
+    (ca, cb), qubits = compile_same_layout(backend, [NULL.build("A"), NULL.build("B")])
     pubs, arms = interleaved_pubs(ca, cb, per_arm)
-    job, res, cap = run_job(args, backend, service, "NULL TEST", pubs,
-                            projected(2 * per_arm, cost["per_shot_seconds"]))
-    counts = [counts_from(res[i], pubs[i][0]) for i in range(len(pubs))]
-    rec = dict(test="null", plan_sha256=plan_hash(), backend=getattr(backend, "name", "fake"), job_id=job.job_id(),
-               fake=bool(args.fake), chip_seconds=job_seconds(job), max_execution_time=cap,
-               shots_per_arm=per_arm, pub_shots=PUB_SHOTS, transpile_seed=SEED,
+    job, res, cap, used = run_test(args, backend, service, "null", "NULL TEST", pubs,
+                                   projected(2 * per_arm, cost["per_shot_seconds"]))
+    rec = dict(test="null", plan=PLAN_NAME, plan_sha256=plan_hash(), backend=getattr(backend, "name", "fake"),
+               job_id=job.job_id(), fake=bool(args.fake), chip_seconds=used if np.isfinite(used) else None, max_execution_time=cap,
+               shots_per_arm=per_arm, pub_shots=PUB_SHOTS, transpile_seed=SEED, qubits=qubits,
                two_qubit_gates={"A": two_qubit_count(ca), "B": two_qubit_count(cb)},
-               layout={"A": str(ca.layout.final_index_layout()) if ca.layout else None,
-                       "B": str(cb.layout.final_index_layout()) if cb.layout else None},
-               finished_utc=datetime.now(timezone.utc).isoformat(), instance=info,
-               cost_job_id=cost["job_id"], pubs=[{"arm": a, "counts": c} for a, c in zip(arms, counts)])
+               finished_utc=datetime.now(timezone.utc).isoformat(), instance=info, cost_job_id=cost["job_id"],
+               pubs=[{"arm": a, "counts": counts_from(res[i], pubs[i][0])} for i, a in enumerate(arms)])
     analyse_null(rec)
     save("null", rec, args)
 
 
 def mode_gap(args):
+    if args.part not in GAP_PARTS:
+        sys.exit("Give --part 1 (gaps 0 and 300 us) or --part 2 (gaps 20 and 100 us).")
+    gaps = GAP_PARTS[args.part]
     cost = load_cost(args)
     service, backend, info = setup(args, chip=None if args.fake else cost["backend"])
-    gaps, per_arm = fit_gap(remaining_seconds(service) - MARGIN, cost["per_shot_seconds"])
-    if not gaps:
-        sys.exit("STOP: the short-gap test does not fit in the free time left (plan section 6).")
-    pubs, meta, gates, layouts = [], [], {}, {}
-    for g in gaps:
-        ca, cb = transpiled(backend, GAP.build, "A", g), transpiled(backend, GAP.build, "B", g)
-        for arm, c in (("A", ca), ("B", cb)):
-            gates[f"{g}us_{arm}"] = two_qubit_count(c)
-            layouts[f"{g}us_{arm}"] = str(c.layout.final_index_layout()) if c.layout else None
+    rem, _ = usage(service)
+    per_arm = fit_gap(budget(rem), cost["per_shot_seconds"], gaps)
+    if not per_arm:
+        sys.exit("STOP: this part of the short-gap test does not fit (plan section 6). Nothing was sent.")
+    circs, qubits = compile_same_layout(backend, [GAP.build(a, g) for g in gaps for a in "AB"])
+    pubs, meta, gates = [], [], {}
+    for i, g in enumerate(gaps):
+        ca, cb = circs[2 * i], circs[2 * i + 1]
+        gates[f"{g}us_A"], gates[f"{g}us_B"] = two_qubit_count(ca), two_qubit_count(cb)
         p, arms = interleaved_pubs(ca, cb, per_arm)
-        pubs += p; meta += [(g, a) for a in arms]
+        pubs += p
+        meta += [(g, a) for a in arms]
     est = sum(projected(2 * per_arm, cost["per_shot_seconds"], g * 1e-6) for g in gaps)
-    job, res, cap = run_job(args, backend, service, "SHORT-GAP TEST", pubs, est)
-    rec = dict(test="shortgap", plan_sha256=plan_hash(), backend=getattr(backend, "name", "fake"),
-               job_id=job.job_id(), fake=bool(args.fake), chip_seconds=job_seconds(job), max_execution_time=cap,
-               gaps_us=gaps, shots_per_arm=per_arm, pub_shots=PUB_SHOTS, transpile_seed=SEED,
-               two_qubit_gates=gates, layout=layouts, cost_job_id=cost["job_id"],
-               finished_utc=datetime.now(timezone.utc).isoformat(), instance=info,
+    job, res, cap, used = run_test(args, backend, service, "shortgap", f"SHORT-GAP TEST, PART {args.part}", pubs, est,
+                                   part=args.part)
+    rec = dict(test="shortgap", part=args.part, plan=PLAN_NAME, plan_sha256=plan_hash(),
+               backend=getattr(backend, "name", "fake"), job_id=job.job_id(), fake=bool(args.fake),
+               chip_seconds=used if np.isfinite(used) else None, max_execution_time=cap, gaps_us=gaps, shots_per_arm=per_arm,
+               pub_shots=PUB_SHOTS, transpile_seed=SEED, qubits=qubits, two_qubit_gates=gates,
+               finished_utc=datetime.now(timezone.utc).isoformat(), instance=info, cost_job_id=cost["job_id"],
                pubs=[{"gap_us": g, "arm": a, "counts": counts_from(res[i], pubs[i][0])}
                      for i, (g, a) in enumerate(meta)])
     analyse_gap(rec)
-    save("shortgap", rec, args)
+    save(f"shortgap_part{args.part}", rec, args)
 
 
 # --------------------------------------------------------------------------------------- analysis ---
+def fmt_s(x):
+    return f"{x:.1f} s" if x is not None and np.isfinite(x) else "not reported (rehearsal)"
+
+
 def merged(pubs, **sel):
     out = {}
     for p in pubs:
@@ -365,7 +463,7 @@ def analyse_null(rec):
     (nA, sA, mA), (nB, sB, mB) = (NULL.parse(merged(rec["pubs"], arm=a)) for a in "AB")
     delta, se, ul = NULL.bound(nA, sA, nB, sB)
     print(f"\nNULL TEST on {rec['backend']}{' (rehearsal)' if rec.get('fake') else ''}: {nA:,} + {nB:,} shots, "
-          f"chip time {rec['chip_seconds']:.1f} s")
+          f"chip time {fmt_s(rec['chip_seconds'])}")
     print(f"  P_A(00) = {sA / nA:.5f}   P_B(00) = {sB / nB:.5f}   Delta = {delta:+.5f} ± {se:.5f}  (z = {delta / se:+.2f})")
     print(f"  95% upper limit on eps (presence x coupling model): {ul:.2e}")
     print(f"  Bob's record matches the description: A {mA / nA:.4f}, B {mB / nB:.4f}  (ordinary QM: 0.5 each)")
@@ -375,16 +473,16 @@ def analyse_null(rec):
 
 
 def analyse_gap(rec):
-    print(f"\nSHORT-GAP TEST on {rec['backend']}{' (rehearsal)' if rec.get('fake') else ''}, "
-          f"{rec['shots_per_arm']:,} shots per arm per gap, chip time {rec['chip_seconds']:.1f} s")
+    print(f"\nSHORT-GAP TEST, part {rec.get('part')}, on {rec['backend']}{' (rehearsal)' if rec.get('fake') else ''}: "
+          f"{rec['shots_per_arm']:,} shots per arm per gap, chip time {fmt_s(rec['chip_seconds'])}")
     for g in rec["gaps_us"]:
         r = {a: GAP.analyse(merged(rec["pubs"], gap_us=g, arm=a)) for a in "AB"}
-        n = rec["shots_per_arm"]
+        nA, nB = r["A"]["n"], r["B"]["n"]
         d = r["A"]["p00"] - r["B"]["p00"]
-        se = np.sqrt(sum(r[a]["p00"] * (1 - r[a]["p00"]) for a in "AB") / n)
+        se = np.sqrt(r["A"]["p00"] * (1 - r["A"]["p00"]) / nA + r["B"]["p00"] * (1 - r["B"]["p00"]) / nB)
         dm = r["A"]["match"] - r["B"]["match"]
+        sm = np.sqrt(0.25 / nA + 0.25 / nB)
         g_mem = 2 * (1 - (r["A"]["cal"] + r["B"]["cal"]) / 2)
-        sm = np.sqrt(0.5 / n)
         print(f"  {g:>3} us: Delta P(00) = {d:+.4f} ± {se:.4f} (z = {d / se:+.2f});  Delta match = {dm:+.4f} ± "
               f"{sm:.4f} (z = {dm / sm:+.2f});  memory channel g = {g_mem:.3f}")
         if abs(d / se) >= 5 or abs(dm / sm) >= 5:
@@ -392,6 +490,8 @@ def analyse_gap(rec):
 
 
 def mode_analyse(args):
+    if not args.file:
+        sys.exit("Give the saved JSON file:  python run_hardware.py analyse FILE.json")
     with open(args.file) as f:
         rec = json.load(f)
     (analyse_null if rec["test"] == "null" else analyse_gap)(rec)
@@ -401,9 +501,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("mode", choices=["check", "cost", "null", "shortgap", "analyse"])
     ap.add_argument("file", nargs="?")
+    ap.add_argument("--part", type=int, help="short-gap part: 1 (gaps 0, 300 us) or 2 (gaps 20, 100 us)")
     ap.add_argument("--instance", help="Open Plan instance CRN (otherwise the saved account's instance)")
     ap.add_argument("--fake", action="store_true", help="rehearse on IBM's simulated chip, locally, at no cost")
     ap.add_argument("--fake-remaining", type=float, default=FREE_SECONDS, help=argparse.SUPPRESS)
+    ap.add_argument("--fake-consumed", type=float, default=0.0, help=argparse.SUPPRESS)
     a = ap.parse_args()
     {"check": mode_check, "cost": mode_cost, "null": mode_null, "shortgap": mode_gap,
      "analyse": mode_analyse}[a.mode](a)
