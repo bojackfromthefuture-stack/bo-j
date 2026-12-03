@@ -1,0 +1,37 @@
+ENTANGLEMENT TIME CAPSULE - SCORING SCHEDULE FOR CONVENTION v2 (FORWARD BATCHES)
+
+1. Purpose
+   CONVENTION_v2.txt was scored once, on every day up to 2 Dec 2026 (run 4 in RESULTS.md, null). Its section 6
+   asks that any candidate replicate on later days. This note fixes, before those days are scored, which later days
+   are scored, when, and how. It changes nothing in CONVENTION_v2.txt: headers, targets, statistic, controls and
+   thresholds stay as written there.
+
+2. Batches
+   Days are UTC calendar days. Batch F1 is 3 Dec 2026 to 28 Feb 2027. After it, each batch is one season:
+     1 Mar to 31 May,  1 Jun to 31 Aug,  1 Sep to 30 Nov,  1 Dec to the last day of February,
+   named F2, F3, ... in order. No day belongs to two batches, and no day scored in run 4 is scored again.
+
+3. When
+   A batch is downloaded and scored once, after its last day has ended in UTC and within about two weeks of it.
+   Late scoring does not change the rule; scoring a batch more than once does, and is not done. Batches F1 to F4
+   (to 30 Nov 2027) are scored whatever their results. Continuing after F4, or stopping earlier for reasons that
+   have nothing to do with the results (such as the beacon closing), is announced in RESULTS.md before the next
+   batch's last day ends.
+
+4. Sources
+   NIST Beacon 2.0, exactly as CONVENTION_v2.txt section 2 says (one lookup at 00:00 UTC for each day of the batch).
+   CURBy-Q, for any day of the batch on which it published a randomness pulse; its archive has had none since
+   22 Aug 2025, and if that is still so the batch is NIST only. Any other source needs its own published note.
+
+5. What is reported, for each batch
+   a. The batch alone: N, K, chance expectation, exact p, header-bit z, controls, as for run 4.
+   b. All v2 days scored so far (run 4 plus batches F1 to this one), pooled: N, K and exact p.
+   Thresholds are those of CONVENTION_v2.txt section 6. With about 90 days in a batch, 2^-16 per day gives:
+   one exact match p = 1.3e-3 to 1.4e-3 (about 3 sigma), two p = 9e-7, three p = 4e-10.
+   Each report states how many batches have been scored, so that a reader can allow for several looks: with
+   four batches, the chance that some batch alone reaches 3 sigma by luck is about 0.5%.
+
+6. Replication
+   Evidence (3 sigma) or a candidate (5 sigma) found in a batch is tested by the next batch alone, scored on the
+   same rule. A candidate also needs the other source (when it publishes) and a blinded rerun, as CONVENTION_v2.txt
+   says. Nothing found here is called a detection by this project.

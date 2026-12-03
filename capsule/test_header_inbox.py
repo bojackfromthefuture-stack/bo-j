@@ -68,3 +68,65 @@ def test_incomplete_or_wrong_daily_file_is_refused(tmp_path):
     bad = [dict(good[0], timeStamp="2023-12-31T23:59:00.000Z")] + good[1:]
     with pytest.raises(SystemExit):
         h.check_complete(str(path), bad)                                 # pulse from another day
+
+
+def test_batch_ranges_follow_the_schedule():
+    from datetime import date
+    assert h.batch_range("F1") == (date(2026, 12, 3), date(2027, 2, 28))
+    assert h.batch_range("F2") == (date(2027, 3, 1), date(2027, 5, 31))
+    assert h.batch_range("F4") == (date(2027, 9, 1), date(2027, 11, 30))
+    assert h.batch_range("F5") == (date(2027, 12, 1), date(2028, 2, 29))      # leap year
+    days, prev = 0, h.batch_range("F1")[1]
+    for k in range(2, 14):                                                    # contiguous, no overlap
+        a, b = h.batch_range(f"F{k}")
+        assert (a - prev).days == 1
+        prev = b
+    with pytest.raises(ValueError):
+        h.batch_range("F0")
+
+
+def _batch_files(tmp_path, name, scored=()):
+    import json
+    from datetime import timedelta
+    first, last = h.batch_range(name)
+    recs, d = [], first
+    while d <= last:
+        recs.append(dict(rec(f"{d}T00:00:00.000Z", b"\x12\x34"), day=d.isoformat()))
+        d += timedelta(days=1)
+    nist = tmp_path / f"nist_{name}.jsonl"
+    nist.write_text("".join(json.dumps(r) + "\n" for r in recs))
+    (tmp_path / f"nist_{name}.jsonl.range").write_text(json.dumps({"first": first.isoformat(), "last": last.isoformat()}))
+    record = tmp_path / "v2_scored.json"
+    record.write_text(json.dumps({"run4": {"N": 2998, "K": 0}, "batches": [{"batch": b, "N": 80, "K": 0} for b in scored]}))
+    return str(nist), str(record), last
+
+
+def test_batch_scoring_rules(tmp_path):
+    from datetime import timedelta
+    nist, record, last = _batch_files(tmp_path, "F1")
+    with pytest.raises(SystemExit):                                           # too early
+        h.score_batch("F1", nist, "-", today=last, record_path=record)
+    with pytest.raises(SystemExit):                                           # out of order
+        h.score_batch("F2", nist, "-", today=last + timedelta(days=200), record_path=record)
+    r = h.score_batch("F1", nist, "-", today=last + timedelta(days=1), record_path=record)
+    assert r["N"] == 88
+    with pytest.raises(SystemExit):                                           # second time, same file
+        h.score_batch("F1", nist, "-", today=last + timedelta(days=1), record_path=record)
+
+
+def test_batch_already_in_record_is_refused(tmp_path):
+    from datetime import timedelta
+    nist, record, last = _batch_files(tmp_path, "F1", scored=["F1"])
+    with pytest.raises(SystemExit):
+        h.score_batch("F1", nist, "-", today=last + timedelta(days=1), record_path=record)
+
+
+def test_batch_curby_days_outside_the_batch_are_ignored(tmp_path):
+    import json
+    from datetime import timedelta
+    nist, record, last = _batch_files(tmp_path, "F1")
+    c = tmp_path / "c.jsonl"
+    c.write_text(json.dumps(rec("2025-08-01T00:00:00.000Z", b"\x00\x01")) + "\n" +
+                 json.dumps(rec("2027-01-05T10:00:00.000Z", b"\x00\x02")) + "\n")
+    r = h.score_batch("F1", nist, str(c), today=last + timedelta(days=1), record_path=record)
+    assert [row[0] for row in r["rows"]] == ["NIST-beacon-2.0", "CURBy-Q"] and r["rows"][1][3] == 1
