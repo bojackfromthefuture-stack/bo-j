@@ -47,9 +47,9 @@ histories are the ones where the past self already holds the answer.
 [`capsule/`](capsule/) looks for a real channel to the past. A published convention
 ([CONVENTION_v1.txt](capsule/CONVENTION_v1.txt), SHA-256 `ebdf5676…2374d`) invites any future sender able to
 steer past quantum outcomes to bias public quantum-randomness archives such as the NIST beacon. There are also
-small experiments written for IBM quantum hardware, so far run only on IBM's simulated chip. Results so far: 8 days of NIST pulses and
-CURBy-Q's entire Bell-test archive (20.2 million bits in all), null, with fewer than 5.0×10⁻⁴ of the bits steered
-([RESULTS.md](capsule/RESULTS.md)). That folder needs `numpy` and `scipy` (plus `qiskit` for the
+small experiments written for IBM quantum hardware, so far run only on IBM's simulated chip. Results so far: three batches of NIST pulses
+(about 9.5 days) and CURBy-Q's entire Bell-test archive (21.4 million bits in all), null, with fewer than 5.5×10⁻⁴ of
+the bits steered ([RESULTS.md](capsule/RESULTS.md)). That folder needs `numpy` and `scipy` (plus `qiskit` for the
 hardware experiments); chronopost itself still needs nothing beyond the standard library.
 
 ## Real physics

@@ -70,14 +70,30 @@ the two runs' published match counts (exact counts are fixed to within a few bit
 first short output. The log shows 261. The addendum's hash fixes its text, so the correction is recorded here; it
 changes nothing in the rule or the analysis.
 
-## Run 3 (planned, fixed 2 Dec 2026 before download): NIST chain 2 after the restart
+## Run 3: NIST chain 2 after the restart (December 2026)
 
-The beacon stopped after pulse 2044989 (26 Nov) and resumed with pulse 2044990 on 1 Dec. Batch 3 is every chain-2
-pulse from 2044990 to the newest pulse published when the download starts, scored once under convention v1 with 200
-fresh control salts. Every pulse counts whatever its `statusCode`: pulse 2044990 carries code 2, the beacon's flag for
-a gap before it, and status codes describe the chain's continuity, not the randomness. (Added 2 Dec, before any batch 3
-pulse was scored.) It is reported on its own and pooled with batches 1 and 2. None of these pulses had been scored
-when this was written.
+**Fixed before download (2 Dec 2026).** The beacon stopped after pulse 2044989 (26 Nov) and resumed with pulse 2044990
+on 1 Dec. Batch 3 is every chain-2 pulse from 2044990 to the newest pulse published when the download starts, scored
+once under convention v1 with 200 fresh control salts. Every pulse counts whatever its `statusCode`: pulse 2044990
+carries code 2, the beacon's flag for a gap before it, and status codes describe the chain's continuity, not the
+randomness. (Added 2 Dec, before any batch 3 pulse was scored.) It is reported on its own and pooled with batches 1
+and 2.
+
+**Data.** The first download started on 2 Dec and fixed the range at 2044990–2047185 (1 Dec 14:24 UTC to 3 Dec, about
+1.5 days). It was stopped after about 680 pulses and resumed with the same range; all 2,196 pulses arrived, with no
+gaps. Console output: [logs/run3_nist_console.txt](logs/run3_nist_console.txt).
+
+| Analysis | Bits | Match rate | z | Binomial p | Controls z | Control rank p | 95% limit on steered fraction |
+|---|---|---|---|---|---|---|---|
+| Batch 3 | 1,124,352 | 0.500629 | +1.33 | 0.091 | −0.00 ± 1.10 | 0.134 | < 2.8×10⁻³ |
+| NIST batches 1–3 pooled | 7,022,592 | 0.500117 | +0.62 | 0.27 | — | — | < 8.6×10⁻⁴ |
+| All data: NIST 1–3 and CURBy-Q | 21,371,904 | 0.500097 | +0.89 | 0.19 | — | — | < 5.5×10⁻⁴ |
+
+**Result.** Null again. Batch 3 alone rules out a sender steering more than 2.8×10⁻³ of its bits; across all 21.4
+million bits scored so far, fewer than 5.5×10⁻⁴ (95%, one-sided). Pooled limits can loosen as data are added when a
+new batch's z is positive, as here: the NIST limit is now 8.6×10⁻⁴, against 7.2×10⁻⁴ for batches 1 and 2. That is
+ordinary scatter, not a signal. Pooled rows were computed from the published match rates, which fix the match counts
+to within a few bits. The control rank p of 0.134 is 27/201.
 
 ## Reproduce
 
