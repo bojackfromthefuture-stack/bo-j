@@ -87,7 +87,7 @@ gaps. Console output: [logs/run3_nist_console.txt](logs/run3_nist_console.txt).
 |---|---|---|---|---|---|---|---|
 | Batch 3 | 1,124,352 | 0.500629 | +1.33 | 0.091 | −0.00 ± 1.10 | 0.134 | < 2.8×10⁻³ |
 | NIST batches 1–3 pooled | 7,022,592 | 0.500117 | +0.62 | 0.27 | — | — | < 8.6×10⁻⁴ |
-| All data: NIST 1–3 and CURBy-Q | 21,371,904 | 0.500097 | +0.89 | 0.19 | — | — | < 5.5×10⁻⁴ |
+| All data: NIST 1–3 and CURBy-Q | 21,371,904 | 0.500096 | +0.89 | 0.19 | — | — | < 5.5×10⁻⁴ |
 
 **Result.** Null again. Batch 3 alone rules out a sender steering more than 2.8×10⁻³ of its bits; across all 21.4
 million bits scored so far, fewer than 5.5×10⁻⁴ (95%, one-sided). Pooled limits can loosen as data are added when a

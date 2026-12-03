@@ -5,7 +5,8 @@ Download the NIST Beacon 2.0 header pulse of every UTC day (CONVENTION_v2.txt, s
   python fetch_daily_nist.py --first 2024-01-01 --last 2024-12-31
 
 For each day D it asks the beacon for the pulse at D 00:00:00 UTC (the pulse then, or the next one). If that
-pulse is not on day D, the day is saved as having no header. Safe to stop (Ctrl-C) and rerun: days already
+pulse is not on day D (an outage), the day is saved as having no header, with the time the beacon returned. No other
+request is made: the convention defines the header by this one request. Safe to stop (Ctrl-C) and rerun: days already
 saved are skipped, and the day range is fixed on the first run (OUT.range). Then score with header_inbox.py.
 """
 import argparse, json, os, sys, time, urllib.error, urllib.request
@@ -74,13 +75,6 @@ def main():
                 p = get(f"{a.base_url}/pulse/time/{ms}")
             except Failed as e:
                 failed.append(day); print(f"  skipped for now: {e}", flush=True); time.sleep(a.delay); continue
-            if p and p.get("timeStamp", "") < day:
-                # NIST documents /pulse/time as "the pulse at that time (or next closest)"; if a gap at
-                # midnight makes it answer with an earlier pulse, ask explicitly for the next one
-                try:
-                    p = get(f"{a.base_url}/pulse/time/next/{ms - 1}")
-                except Failed as e:
-                    failed.append(day); print(f"  skipped for now: {e}", flush=True); time.sleep(a.delay); continue
             ts = p.get("timeStamp", "") if p else ""
             if not p or not ts.startswith(day):
                 rec = {"day": day, "noHeader": True, "returned": ts or None}
