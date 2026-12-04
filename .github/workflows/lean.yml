@@ -1,0 +1,53 @@
+# Checks the Lean proofs in lean/ with Lean's official GitHub Action.
+# Runs only when a file under lean/ (or this workflow) changes, on GitHub's free standard
+# runner (free for public repositories), with a time limit. It needs no secrets, and it can
+# only read the repository. Lean rejects any wrong proof; the axiom audit and the text check
+# reject unfinished proofs (sorry), unchecked shortcuts (native_decide) and extra axioms.
+name: Lean proofs
+
+on:
+  pull_request:
+    paths:
+      - "lean/**"
+      - ".github/workflows/lean.yml"
+  push:
+    branches:
+      - ccr-98809c42-ig5pwq
+    paths:
+      - "lean/**"
+      - ".github/workflows/lean.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lean-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and audit the proofs
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      # Our own .lean files only (not Mathlib's, under .lake). The axiom audit below covers the
+      # CapsuleProofs namespace; this also catches anything outside it.
+      - name: No unfinished proofs or extra axioms anywhere in lean/
+        run: |
+          if grep -rnE --include='*.lean' --exclude-dir=.lake '\b(sorry|admit|native_decide)\b|^[[:space:]]*axiom[[:space:]]' lean/; then
+            echo "::error::found sorry, admit, native_decide or an axiom declaration"
+            exit 1
+          fi
+      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+        with:
+          lake-package-directory: lean
+          use-mathlib-cache: "true"
+          test: "false"
+          lint: "false"
+          # Fail if any theorem depends on sorry, native_decide or an axiom beyond Lean's
+          # standard three.
+          axiom-audit: "true"
+          axiom-audit-allow: "propext,Classical.choice,Quot.sound"
+          axiom-audit-root: "CapsuleProofs"

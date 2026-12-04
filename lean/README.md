@@ -1,0 +1,39 @@
+# Machine-checked proofs (Lean 4 + Mathlib)
+
+This folder holds formal proofs of mathematical statements the capsule relies on. Lean checks
+that each proof follows from its assumptions. It says nothing about whether nature post-selects,
+and it does not check data, the Python code, the hashing or the IBM code: those are checked by
+running, testing and auditing.
+
+Every pull request that touches `lean/` is checked on GitHub by Lean's official action
+(`.github/workflows/lean.yml`): it builds the proofs with warnings treated as errors, and an
+axiom audit fails the check if any theorem rests on `sorry`, `native_decide` or an axiom other
+than Lean's standard three (`propext`, `Classical.choice`, `Quot.sound`). The check runs on
+GitHub's free runner for public repositories and uses no secrets.
+
+## What is proved
+
+| File | Theorem | Statement |
+|---|---|---|
+| `RankPValue.lean` | `rank_count_le`, `rank_pvalue_valid` | The control-salt rank p-value, (controls at or above the real score + 1) / (n + 1), is valid: if the real target is exchangeable with the controls, the chance it is at most k/(n+1) is at most k/(n+1), whatever the scores and ties. |
+| `ZShift.lean` | `z_shift` | Forcing C of N bits (the rest fair) moves the expected z of convention v1 by exactly C/√N. |
+| `ZShift.lean` | `z_shift_64` | For the 21,371,904 bits scored under v1, forcing 64 bits moves z by between 0.0138 and 0.0139. |
+| `BinomialTail.lean` | `binom_tail_le` | For a binomial count, P(at least k successes) ≤ C(N,k) pᵏ. |
+| `BinomialTail.lean` | `two_matches_three_sigma` | Run 4 (2,998 headers, p = 2⁻¹⁶): two exact matches would give p ≤ 1.0460×10⁻³, below 3σ (1.3499×10⁻³). |
+| `BinomialTail.lean` | `four_matches_five_sigma` | Four exact matches would give p ≤ 1.8211×10⁻⁷, below 5σ (2.8665×10⁻⁷). |
+
+The 3σ and 5σ levels are the standard normal tail values, used as given constants.
+
+## Versions
+
+Lean `v4.36.0` (`lean-toolchain`) and Mathlib `v4.36.0` (`lakefile.toml`).
+
+## Building locally (optional)
+
+Install Lean with [elan](https://github.com/leanprover/elan) (or the Lean 4 extension for VS Code), then:
+
+```sh
+cd lean
+lake exe cache get   # downloads Mathlib already compiled
+lake build
+```
