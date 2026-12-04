@@ -111,11 +111,47 @@ p = {pooled['p']:.3g}.
 """
 
 
-def void(name, reason, record_path=RECORD, results_path=RESULTS):
-    """Record batch NAME as void: it was claimed but could not be scored properly (for example the run failed
-    after the claim, or its data proved wrong). The batch is used up: it is never scored, its N and K are left
-    out of every pooled result, and the next batch can go ahead. Its branch, and any result a run printed,
-    stay public. Meant to be committed in a pull request that a person reviews."""
+REPO = "bojackfromthefuture-stack/bo-j"
+
+
+def prior_result(name, repo=REPO):
+    """Why NAME may not be voided, or None. Reads GitHub's public API (no account needed): a result recorded
+    on branch results/NAME, or an issue of the workflow saying NAME was scored. Raises if GitHub cannot be read."""
+    import urllib.request
+    def get(url):
+        req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as f:
+                return json.load(f)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            raise
+    api = f"https://api.github.com/repos/{repo}"
+    if get(f"{api}/contents/capsule/data/v2/result_{name}.json?ref=results/{name}") is not None:
+        return (f"a result for {name} is on branch results/{name} (data/v2/result_{name}.json): it stands. Record it "
+                f"with 'v2_batch.py record' if it is not recorded yet, and merge that branch's pull request.")
+    if get(f"{api}/contents/capsule/logs/v2_{name}_console.txt?ref=results/{name}") is not None:
+        return (f"branch results/{name} holds the output of a scoring attempt (logs/v2_{name}_console.txt). A person "
+                f"must read it: if it shows a result, that result stands and is recorded; it is never voided here.")
+    page = 1
+    while True:
+        issues = get(f"{api}/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100&page={page}") or []
+        for i in issues:
+            if i.get("title", "").startswith(f"Forward batch {name} scored"):
+                return (f"issue #{i.get('number')} says {name} was scored: its result stands. Recover it from branch "
+                        f"results/{name} (data/v2/result_{name}.json) or that run's artifact v2-{name}-scoring "
+                        f"({name}.json, kept 90 days) and record it with 'v2_batch.py record'.")
+        if len(issues) < 100:
+            return None
+        page += 1
+
+
+def void(name, reason, record_path=RECORD, results_path=RESULTS, checker=prior_result):
+    """Record batch NAME as void: it was claimed but no result was produced (for example the run failed after
+    the claim and before scoring finished). The batch is used up: it is never scored, it is left out of every
+    pooled result, and the next batch can go ahead. A batch with a result, recorded on its branch or reported
+    in the workflow's issue, cannot be voided: that result stands. Meant for a pull request a person reviews."""
     from header_inbox import batch_range
     reason = " ".join(reason.split())
     if len(reason) < 10:
@@ -126,6 +162,12 @@ def void(name, reason, record_path=RECORD, results_path=RESULTS):
         sys.exit(f"{name} is already in {record_path}")
     if name != f"F{len(rec['batches']) + 1}":
         sys.exit(f"{name} is out of order; the next batch is F{len(rec['batches']) + 1}")
+    try:
+        why = checker(name)
+    except Exception as e:
+        sys.exit(f"cannot check GitHub for an existing {name} result ({e}); nothing was voided. Try again later.")
+    if why:
+        sys.exit(f"{name} cannot be voided: {why}")
     first, last = batch_range(name)
     rec["batches"].append({"batch": name, "first": first.isoformat(), "last": last.isoformat(), "void": True,
                            "reason": reason})
@@ -133,9 +175,10 @@ def void(name, reason, record_path=RECORD, results_path=RESULTS):
         f.write(dump_record(rec))
     with open(results_path) as f:
         text = f.read()
-    section = (f"## Forward batch {name}: {first} to {last} (void)\n\nThis batch was claimed but not scored "
-               f"properly, so it is recorded as void: it is never scored, and it is left out of every pooled "
-               f"result. Reason: {reason}\nIts branch `results/{name}`, and any result a run printed, stay public.\n\n")
+    section = (f"## Forward batch {name}: {first} to {last} (void)\n\nThis batch was claimed but produced no "
+               f"result, so it is recorded as void: it is never scored, and it is left out of every pooled result. "
+               f"Reason: {reason}\nIts branch `results/{name}`, if it was created, stays public (it cannot be "
+               f"deleted).\n\n")
     marker = "## Reproduce"
     if marker not in text:
         sys.exit(f"{results_path} has no '{marker}' section to insert before")

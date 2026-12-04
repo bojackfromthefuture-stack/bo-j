@@ -65,8 +65,14 @@ def cmd_open(a):
         work.append(f"{cap.chain_total:,} hashes in {len(cap.chain_links) + 1} links")
     print(f"opening {cap.capsule_id()} [{cap.mode}]: " + " + ".join(work), file=sys.stderr)
     start = time.perf_counter()
-    msg = future.open_capsule(cap, progress=None if a.parallel else _bar,
-                              checkpoint=a.checkpoint, parallel=a.parallel)
+    try:
+        msg = future.open_capsule(cap, progress=None if a.parallel else _bar,
+                                  checkpoint=a.checkpoint, parallel=a.parallel)
+    except ValueError as e:
+        if "authentication failed" not in str(e):
+            raise
+        sys.exit("NOT OPENED: authentication failed. The capsule (its note or contents) was altered, is corrupt, "
+                 "or the work was wrong. Nothing in it, including the note shown above, can be trusted.")
     print(f"opened in {time.perf_counter() - start:.1f}s", file=sys.stderr)
     if cap.note:
         print("note verified: it is authentic (covered by the capsule's MAC)", file=sys.stderr)

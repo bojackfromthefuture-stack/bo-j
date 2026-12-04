@@ -239,3 +239,70 @@ def test_connect_checks_versions_first(monkeypatch):
     with pytest.raises(SystemExit, match="versions"):
         RH.connect("crn:open")
     assert called == [1]
+
+
+class _Job:
+    def __init__(self, ru=None, seconds=None):
+        self.ru, self.s = ru, seconds
+
+    def usage(self, resource_units=False):
+        return self.ru if resource_units else (self.s or 0)
+
+    def metrics(self):
+        return {"usage": {"quantum_seconds": self.s} if self.s else {}}
+
+
+@pytest.mark.parametrize("ru, seconds, expected", [
+    (0.05, None, 3.0),          # RU only: 0.05 RU = 3 s
+    (None, 2.0, 2.0),           # old seconds field only
+    (0.05, 2.0, 3.0),           # both: the larger, which can only lower the shot count
+    (None, None, None),         # neither: NaN, and the caller stops
+])
+def test_job_seconds_reads_ru_cautiously(ru, seconds, expected):
+    v = RH.job_seconds(_Job(ru, seconds), wait=False)
+    assert (v != v) if expected is None else v == pytest.approx(expected)
+
+
+def test_completed_tests_are_never_repeated_and_failed_null_is_retried(tmp_path, monkeypatch):
+    import json
+    from datetime import datetime, timedelta, timezone
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    args = types.SimpleNamespace(fake=False)
+    old = (datetime.now(timezone.utc) - timedelta(days=40)).isoformat()
+    path = RH.ledger_path(args)
+
+    def write(*entries):
+        with open(path, "w") as f:
+            f.write("".join(json.dumps(dict(e, utc=old)) + "\n" for e in entries))
+
+    write({"kind": "null", "status": "failed"})                 # a null test with no data: retried, gaps wait
+    RH.window_check(args, 0.0, "null")
+    with pytest.raises(SystemExit, match="null test runs first"):
+        RH.window_check(args, 0.0, "shortgap", part=1)
+    write({"kind": "null", "status": "done"})                   # completed: never sent again
+    with pytest.raises(SystemExit, match="never repeated"):
+        RH.window_check(args, 0.0, "null")
+    RH.window_check(args, 0.0, "shortgap", part=1)
+    write({"kind": "null", "status": "done"}, {"kind": "shortgap", "part": 1, "status": "done"})
+    with pytest.raises(SystemExit, match="never repeated"):
+        RH.window_check(args, 0.0, "shortgap", part=1)
+    RH.window_check(args, 0.0, "shortgap", part=2)
+
+
+def test_arms_have_the_same_operations_in_the_same_order():
+    from qiskit_ibm_runtime.fake_provider import FakeTorino
+    import lab_null_test as N
+    import short_gap_capsule as G
+    backend = FakeTorino()
+    for pair in ([N.build("A"), N.build("B")], [G.build("A", 100), G.build("B", 100)]):
+        (ca, cb), _ = RH.compile_same_layout(backend, pair)
+        seq = [[i.operation.name for i in c.data] for c in (ca, cb)]
+        assert seq[0] == seq[1]
+        tail = seq[0][len(seq[0]) - 1 - seq[0][::-1].index("barrier"):]
+        assert tail == ["barrier", "if_else", "measure"]       # every other measurement comes before the barrier
+
+
+def test_unknown_instance_message_asks_for_the_crn():
+    FakeQRS.instance_list = [{"crn": "crn:v1:other", "name": "open-1", "plan": "Open", "pricing_type": "free"}]
+    with pytest.raises(SystemExit, match="CRN"):
+        RH.connect("open-1")

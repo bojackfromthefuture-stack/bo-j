@@ -133,6 +133,17 @@ in a batch with more header days, one match is reported as null, with its p. Two
 p ≤ 4.5×10⁻¹⁰ for any batch up to 92 days. The scorer already applies exactly these thresholds. Nothing else in the
 schedule changes. (Point raised by the independent audit of 4 Dec 2026.)
 
+## Forward batches: void batches, fixed before any is scored (4 Dec 2026)
+
+SCHEDULE_v2.txt (section 5b) pools every scored forward batch with run 4 and does not foresee a batch that cannot be
+scored. This note, written before any forward batch has been downloaded or scored, settles it. A batch is **void** only
+if it was claimed but produced no result: no result recorded on its branch `results/<batch>` and none reported by the
+workflow (for example, the run failed after the claim and before scoring finished). A void batch is recorded in
+v2_scored.json and in this file, with its reason, through a reviewed pull request; it is never scored and contributes
+nothing to any pooled result, and the next batch goes ahead. A batch that produced a result, whatever it is, is never
+voided: its result stands and is pooled. The command that records a void batch refuses if GitHub shows a result for it.
+(Point raised by the independent audit of 4 Dec 2026.)
+
 ## Reproduce
 
 ```sh

@@ -122,7 +122,7 @@ def check_complete(path, records):
         sys.exit(f"{path}: {len(want - set(days))} days of {r['first']}..{r['last']} are missing. "
                  f"Run fetch_daily_nist.py again (same command) before scoring.")
     for x in records:
-        if not x.get("noHeader") and not x["timeStamp"].startswith(x["day"]):
+        if not x.get("noHeader") and utc(x["timeStamp"]).strftime("%Y-%m-%d") != x["day"]:
             sys.exit(f"{path}: the pulse saved for {x['day']} is from {x['timeStamp']}; do not score it, report this.")
 
 
@@ -195,7 +195,8 @@ def score_batch(name, nist_path, curby_path, today=None, record_path=RECORD, jso
     N = rec["run4"]["N"] + sum(b["N"] for b in scored) + res["N"]
     K = rec["run4"]["K"] + sum(b["K"] for b in scored) + res["K"]
     p = binom.sf(K - 1, N, P_HDR) if K > 0 else 1.0
-    print(f"=== all v2 days scored so far (run 4 and F1..{name}): N = {N:,}, K = {K}, "
+    pooled_names = ", ".join([b["batch"] for b in scored] + [name])
+    print(f"=== all v2 days scored so far (run 4 and {pooled_names}; void batches left out): N = {N:,}, K = {K}, "
           f"chance expects {N * P_HDR:.3f}, p = {p:.3g}")
     print("for v2_scored.json: " + json.dumps({"batch": name, "first": first.isoformat(), "last": last.isoformat(),
                                                "N": res["N"], "K": int(res["K"])}))

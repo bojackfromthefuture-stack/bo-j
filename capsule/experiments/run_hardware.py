@@ -57,7 +57,8 @@ COST_SHOTS = 2_000            # per arm in the cost check
 SAFETY = 1.5                  # projections are multiplied by this
 # The exact library versions this script was checked against (requirements-ibm.txt). A real run refuses any
 # other version: IBM's API changes between releases, and an unchecked change could break a safeguard.
-PINNED = {"qiskit-ibm-runtime": "0.52.1", "qiskit": "2.6.2", "qiskit-aer": "0.18.4"}
+PINNED = {"qiskit-ibm-runtime": "0.52.1", "qiskit": "2.6.2", "qiskit-aer": "0.18.4",
+          "qiskit-mitigation": "0.1.1", "samplomatic": "0.21.0", "ibm-quantum-schemas": "0.13.20261016"}
 SEED = 7
 
 
@@ -98,7 +99,9 @@ def connect(instance=None):
                  "account, including a paid one. Save the account again with instance='<Open Plan CRN>'.")
     entry = next((i for i in probe.instances() if i.get("crn") == crn), None)
     if entry is None:
-        sys.exit("STOP: the account's instance was not found among this account's instances.")
+        sys.exit("STOP: the account's instance was not found among this account's instances. The account must be\n"
+                 "saved with the instance's CRN (the long 'crn:v1:...' string on IBM's Instances page), not its name.\n"
+                 "Nothing was sent.")
     plan, pricing = str(entry.get("plan", "")), str(entry.get("pricing_type", ""))
     print(f"instance: {entry.get('name')}  plan: {plan!r}  pricing: {pricing!r}")
     if "open" not in plan.lower() or pricing.strip().lower() != "free":
@@ -209,6 +212,10 @@ def window_check(args, consumed, kind, part=None):
         stop(args, f"STOP: IBM reports {consumed:.0f} s already used in this window, more than a cost check (or no\n"
                    f"figure at all). Plan section 2 runs a test only in a window with no other use.")
     done = [e for e in ledger(args) if e.get("status") == "done"]
+    if kind == "null" and any(e.get("kind") == "null" for e in done):
+        stop(args, "STOP: the null test has already been completed; it is never repeated (addendum B).")
+    if kind == "shortgap" and any(e.get("kind") == "shortgap" and e.get("part") == part for e in done):
+        stop(args, f"STOP: short-gap part {part} has already been completed; it is never repeated (addendum B).")
     if kind == "shortgap" and not any(e.get("kind") == "null" for e in done):
         stop(args, "STOP: the null test runs first (plan section 2).")
     if kind == "shortgap" and part == 2 and not any(e.get("kind") == "shortgap" and e.get("part") == 1 for e in done):
@@ -260,21 +267,29 @@ def counts_from(pub_result, circuit):
 
 
 def job_seconds(job, wait=True):
-    """Chip time IBM reports for a finished job; polls briefly because the figure can appear late."""
+    """Chip time IBM reports for a finished job, in seconds; polls briefly because the figure can appear late.
+
+    IBM now reports usage in resource units (1 RU = 60 s of QPU time for standard workloads) and says the
+    older seconds fields may go away. Both are read; where both are present the larger is used, because a
+    larger cost per shot only ever means fewer shots. With neither, NaN: the caller then stops."""
     for _ in range(7 if wait else 1):
+        found = []
+        try:
+            ru = job.usage(resource_units=True)          # 0 until IBM's figure is final
+            if ru and float(ru) > 0:
+                found.append(float(ru) * 60)
+        except Exception:
+            pass
         try:
             u = job.metrics().get("usage", {}) or {}
             for k in ("quantum_seconds", "qpu_charge_time_seconds", "seconds"):
                 if u.get(k):
-                    return float(u[k])
+                    found.append(float(u[k]))
+                    break
         except Exception:
             pass
-        try:
-            v = job.usage()
-            if v:
-                return float(v)
-        except Exception:
-            pass
+        if found:
+            return max(found)
         if wait:
             time.sleep(10)
     return float("nan")

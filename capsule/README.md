@@ -119,14 +119,18 @@ If any step fails it opens (or adds to) an issue "v2 forward batches: needs atte
 scoring log is kept as a run artifact for 90 days. Nothing reaches the default branch without your merge: its ruleset
 requires a pull request. **Expect to start most batches by hand.** GitHub pauses scheduled workflows in public
 repositories after 60 days without activity, and batches are 77–90 days apart. To start one: Actions tab, *v2 forward
-batches*, *Run workflow*, mode `score`. Mode `dry-run` (the default) only tests the pipeline and scores nothing. If you
+batches*; if GitHub shows that the workflow was disabled, click *Enable workflow* first; then *Run workflow*, mode
+`score`. Mode `dry-run` (the default) only tests the pipeline and scores nothing. If you
 score a batch by hand instead, do not also let the workflow run for it.
 
-**If a batch cannot be scored properly** (a run failed after the claim, or its data proved wrong), do not delete its
+**If a batch produced no result** (the run failed after the claim and before scoring finished), do not delete its
 branch (the `protect-results` ruleset forbids it anyway). Record it as void in a pull request instead:
 `python automation/v2_batch.py void F1 "reason"`, then commit `v2_scored.json` and `RESULTS.md`. A void batch is used
-up: it is never scored, it is left out of every pooled result, its branch and any result a run printed stay public, and
-the next batch can go ahead. A batch whose result was recorded stands; voiding is for technical failures only.
+up: it is never scored, it is left out of every pooled result, and the next batch can go ahead (see the dated note in
+[RESULTS.md](RESULTS.md)). A batch that produced a result can never be voided, whatever the result: the command checks
+GitHub and refuses. The workflow pushes whatever the scorer prints to the batch's branch before it records anything, so if a run
+scored a batch but failed to record it, the result is on the branch (`data/v2/result_<batch>.json`): record it with
+`python automation/v2_batch.py record FILE.json`.
 
 Results are in [RESULTS.md](RESULTS.md). All four runs are null. Under v1: NIST's beacon over three batches (about 9.5
 days, 7.0 million bits, fewer than 8.6×10⁻⁴ steered) and CURBy-Q's 14.3 million Bell-test bits (fewer than 6.1×10⁻⁴);
@@ -153,7 +157,7 @@ pip install numpy scipy -r experiments/requirements-ibm.txt
 ```
 
 Tested with Python 3.13, qiskit 2.6.2, qiskit-aer 0.18.4, qiskit-ibm-runtime 0.52.1, numpy 2.5.3 and scipy 1.18.1. A real
-run of `run_hardware.py` refuses any other version of the three Qiskit packages
+run of `run_hardware.py` refuses any other version of the Qiskit packages listed there
 ([experiments/requirements-ibm.txt](experiments/requirements-ibm.txt)), because IBM's API changes between releases.
 
 ### Running on a real IBM chip, free, over three windows
@@ -164,6 +168,10 @@ IBM hardware and how they are analysed, before any hardware data exist. It repla
 [HARDWARE_PLAN_v1.txt](HARDWARE_PLAN_v1.txt) (SHA-256 `9f35f25c33b7cdcbb3120b2ebe878578e55efffecbc171f7e2a6fd19b2be14dd`), all on 2 Dec 2026 and all before any hardware run;
 section 9 of v2 and of v3 lists what changed. [HARDWARE_PLAN_v3_A.txt](HARDWARE_PLAN_v3_A.txt)
 (SHA-256 `2ef3a5ff05a3718eb68c89b028acd80e8e0e7f4eb5f7d086d3b87d71cbd2dae9`), added on 3 Dec after review, clarifies three points of v3 without changing it.
+[HARDWARE_PLAN_v3_B.txt](HARDWARE_PLAN_v3_B.txt) (SHA-256 `050c72893f0c65fa88d0617641f1df5d3004606273edad9cf8a24d5ffb33bbc5`), added on
+4 Dec after a second audit and still before any hardware run, makes the two arms' timing identical (all measurements end
+before the flag step), says that a test which returns no data is sent again in the next window while a completed test
+is never repeated, and records how usage in resource units is read.
 
 The tests are spread over three 28-day windows, one test per window:
 

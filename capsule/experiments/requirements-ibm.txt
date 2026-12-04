@@ -1,5 +1,9 @@
-# The exact versions run_hardware.py was written and audited against. A real run refuses any other version.
-#   pip install -r requirements-ibm.txt
+# The exact versions run_hardware.py was written and audited against. A real run refuses any other version of
+# these packages (run_hardware.PINNED).   pip install -r requirements-ibm.txt
 qiskit==2.6.2
 qiskit-aer==0.18.4
 qiskit-ibm-runtime==0.52.1
+# qiskit-ibm-runtime's own Qiskit-ecosystem dependencies on the job-submission path, pinned as installed with it
+qiskit-mitigation==0.1.1
+samplomatic==0.21.0
+ibm-quantum-schemas==0.13.20261016

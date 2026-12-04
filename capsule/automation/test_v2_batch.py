@@ -143,10 +143,11 @@ def test_void_lets_the_next_batch_go_ahead_and_is_left_out_of_pooling(tmp_path):
     results = tmp_path / "RESULTS.md"
     results.write_text("# Results\n\n## Reproduce\n")
     with pytest.raises(SystemExit):
-        vb.void("F1", "short", record_path=str(rec), results_path=str(results))      # a real reason is required
+        vb.void("F1", "short", record_path=str(rec), results_path=str(results), checker=lambda n: None)      # a real reason is required
     with pytest.raises(SystemExit):
-        vb.void("F2", "run failed after the claim", record_path=str(rec), results_path=str(results))  # order
-    vb.void("F1", "run failed after the claim; scoring log incomplete", record_path=str(rec), results_path=str(results))
+        vb.void("F2", "run failed after the claim", record_path=str(rec), results_path=str(results), checker=lambda n: None)  # order
+    vb.void("F1", "run failed after the claim; scoring log incomplete", record_path=str(rec), results_path=str(results),
+            checker=lambda n: None)
     r = json.loads(rec.read_text())
     assert r["batches"][0]["void"] is True and r["batches"][0]["batch"] == "F1"
     assert "## Forward batch F1: 2026-12-03 to 2027-02-28 (void)" in results.read_text()
@@ -157,4 +158,18 @@ def test_void_lets_the_next_batch_go_ahead_and_is_left_out_of_pooling(tmp_path):
     s = json.loads(out.read_text())
     assert s["pooled"]["N"] == 2998 + 92 and s["pooled"]["batches"] == ["F2"]   # F1 contributes nothing
     with pytest.raises(SystemExit):
-        vb.void("F1", "again, which must be refused", record_path=str(rec), results_path=str(results))
+        vb.void("F1", "again, which must be refused", record_path=str(rec), results_path=str(results), checker=lambda n: None)
+
+
+def test_a_batch_with_a_result_cannot_be_voided(tmp_path):
+    rec = _record(tmp_path)
+    results = tmp_path / "RESULTS.md"
+    results.write_text("## Reproduce\n")
+    with pytest.raises(SystemExit, match="cannot be voided"):
+        vb.void("F1", "result looked unwelcome, which must be refused", record_path=str(rec),
+                results_path=str(results), checker=lambda n: "issue #7 says F1 was scored")
+    def down(n):
+        raise OSError("network unreachable")
+    with pytest.raises(SystemExit, match="nothing was voided"):
+        vb.void("F1", "run failed after the claim", record_path=str(rec), results_path=str(results), checker=down)
+    assert json.loads(rec.read_text())["batches"] == []

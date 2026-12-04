@@ -34,6 +34,7 @@ def build(arm, gap_us):
     qc.cx(M, F); qc.h(M)
     qc.measure(M, c_o[0]); qc.measure(F, c_o[1])
     qc.h(K1); qc.h(K2); qc.measure(K1, c_k[0]); qc.measure(K2, c_k[1])
+    qc.barrier()                                # all measurements end before the flag step, in both arms (addendum B)
     reg = c_o if arm == "A" else c_k
     with qc.if_test((reg, 0)) as else_:
         pass
