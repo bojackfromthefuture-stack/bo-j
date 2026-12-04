@@ -4,6 +4,7 @@ Score daily 16-bit headers under CONVENTION_v2.txt.
   python header_inbox.py simulate                                   # check the statistics on synthetic headers
   python header_inbox.py score nist_daily.jsonl curbyq.jsonl        # run 4: every day to 2 Dec 2026 (done)
   python header_inbox.py batch F1 nist_F1.jsonl -                   # a forward batch (SCHEDULE_v2.txt), once
+  python header_inbox.py batch F1 nist_F1.jsonl - F1.json           # the same, also writing a JSON summary
 
 Inputs are JSON-lines files with "timeStamp" and "outputValue" (512-bit hex) per record:
   nist_daily.jsonl   from fetch_daily_nist.py: one pulse per day (records with "noHeader" are skipped)
@@ -145,7 +146,7 @@ def in_range(headers, first, last):
     return {d: h for d, h in headers.items() if first.isoformat() <= d <= last.isoformat()}
 
 
-def score_batch(name, nist_path, curby_path, today=None, record_path=RECORD):
+def score_batch(name, nist_path, curby_path, today=None, record_path=RECORD, json_out=None):
     first, last = batch_range(name)
     today = today or datetime.now(timezone.utc).date()
     if today <= last:
@@ -182,6 +183,20 @@ def score_batch(name, nist_path, curby_path, today=None, record_path=RECORD):
           f"chance expects {N * P_HDR:.3f}, p = {p:.3g}")
     print("for v2_scored.json: " + json.dumps({"batch": name, "first": first.isoformat(), "last": last.isoformat(),
                                                "N": res["N"], "K": int(res["K"])}))
+    if json_out:
+        level = ("candidate" if res["p"] <= 2.87e-7 else "evidence" if res["p"] <= 1.35e-3 else "null")
+        summary = {"batch": name, "first": first.isoformat(), "last": last.isoformat(),
+                   "N": int(res["N"]), "K": int(res["K"]), "p": float(res["p"]), "z": float(res["z"]),
+                   "expected": float(res["expected"]), "level": level,
+                   "sources": [{"source": r[0], "K": int(r[1]), "N": int(r[3]), "p": float(r[4]),
+                                "z": float(r[5])} for r in res["rows"]],
+                   "controls": {"K_mean": float(res["ctrl_K_mean"]), "K_share": float(res["ctrl_K_share"]),
+                                "z_mean": float(res["ctrl_z"][0]), "z_sd": float(res["ctrl_z"][1]),
+                                "z_share": float(res["ctrl_z_share"])},
+                   "pooled": {"N": int(N), "K": int(K), "p": float(p),
+                              "batches": [b["batch"] for b in rec["batches"]] + [name]}}
+        with open(json_out, "w") as f:
+            json.dump(summary, f, indent=1)
     return res
 
 
@@ -209,7 +224,7 @@ if __name__ == "__main__":
         if curby:
             by["CURBy-Q"] = daily_headers(curby)
         report(analyse(by))
-    elif mode == "batch" and len(sys.argv) == 5:
-        score_batch(sys.argv[2], sys.argv[3], sys.argv[4])
+    elif mode == "batch" and len(sys.argv) in (5, 6):
+        score_batch(sys.argv[2], sys.argv[3], sys.argv[4], json_out=sys.argv[5] if len(sys.argv) == 6 else None)
     else:
         sys.exit(__doc__)

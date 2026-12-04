@@ -101,6 +101,27 @@ python fetch_daily_nist.py --batch F1                    # from 1 Mar 2027 (UTC)
 python header_inbox.py batch F1 nist_F1.jsonl -          # once; "-" while CURBy-Q publishes nothing new
 ```
 
+**Automatic scoring.** The `v2 forward batches` GitHub workflow ([.github/workflows/v2-batches.yml](../.github/workflows/v2-batches.yml))
+does this on GitHub's free runner, on days 1–14 of March, June, September and December, with numpy and scipy installed
+only from files whose hashes are listed in [automation/requirements.txt](automation/requirements.txt). For the next batch it:
+1. does nothing until the batch has ended, or if the batch was ever claimed: a branch `results/<batch>` exists, or the
+   workflow once opened an issue "Forward batch &lt;batch&gt; claimed/scored". Issues stay even if a branch is deleted,
+   so a result you reject by deleting its branch is never scored again;
+2. stops for you if CURBy-Q published during the batch, or cannot be read (a manual run can record that CURBy-Q is
+   confirmed silent when only its API is down);
+3. downloads the NIST days and stops for you unless the file is complete and plausible: no day without any answer from
+   the beacon, and at least half the days with a header (so an API change cannot use up a batch on empty data);
+4. claims the batch before scoring: pushes the data to `results/<batch>` with its SHA-256 and opens the "claimed" issue;
+5. scores it once, writes the RESULTS.md section and the scoring record on that branch, and turns the issue into a
+   request to review and merge.
+
+If any step fails it opens (or adds to) an issue "v2 forward batches: needs attention" with a link to the run, and the
+scoring log is kept as a run artifact for 90 days. Nothing reaches the default branch without your merge: its ruleset
+requires a pull request. **Expect to start most batches by hand.** GitHub pauses scheduled workflows in public
+repositories after 60 days without activity, and batches are 77–90 days apart. To start one: Actions tab, *v2 forward
+batches*, *Run workflow*, mode `score`. Mode `dry-run` (the default) only tests the pipeline and scores nothing. If you
+score a batch by hand instead, do not also let the workflow run for it.
+
 Results are in [RESULTS.md](RESULTS.md). All four runs are null. Under v1: NIST's beacon over three batches (about 9.5
 days, 7.0 million bits, fewer than 8.6×10⁻⁴ steered) and CURBy-Q's 14.3 million Bell-test bits (fewer than 6.1×10⁻⁴);
 across all 21.4 million bits, fewer than 5.5×10⁻⁴ were steered (95%). Under v2: no exact header in 2,998 days, and fewer

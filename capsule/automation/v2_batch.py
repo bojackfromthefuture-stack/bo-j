@@ -1,0 +1,162 @@
+"""
+Helpers for the automatic scoring of forward v2 batches (.github/workflows/v2-batches.yml).
+
+  python automation/v2_batch.py next                       # which batch is next, and is it due? (JSON)
+  python automation/v2_batch.py curby-check FIRST LAST     # exit 0: CURBy-Q published nothing from FIRST on
+  python automation/v2_batch.py check-file NIST_FILE       # exit 0: the daily file is complete and plausible
+  python automation/v2_batch.py record RESULT_JSON         # add a scored batch to v2_scored.json and RESULTS.md
+
+Run from the capsule folder. Nothing here scores anything: scoring is header_inbox.py's "batch" mode, which
+refuses a batch that is early, out of order or already scored.
+"""
+import json, os, sys, urllib.error
+from datetime import date, datetime, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CAPSULE = os.path.dirname(HERE)
+sys.path.insert(0, CAPSULE)
+
+RECORD = os.path.join(CAPSULE, "v2_scored.json")
+RESULTS = os.path.join(CAPSULE, "RESULTS.md")
+NEEDS_HUMAN, UNREACHABLE = 2, 3
+
+
+def next_batch(record_path=RECORD, today=None):
+    from header_inbox import batch_range
+    with open(record_path) as f:
+        rec = json.load(f)
+    name = f"F{len(rec['batches']) + 1}"
+    first, last = batch_range(name)
+    today = today or datetime.now(timezone.utc).date()
+    return {"batch": name, "first": first.isoformat(), "last": last.isoformat(), "due": today > last}
+
+
+def latest_curby_day(base_url="https://api.entwine.me"):
+    """UTC day of the newest CURBy-Q pulse, or None if the beacon cannot be read."""
+    import fetch_curby
+    try:
+        latest = fetch_curby.get(f"{base_url}/curbyq/round/latest", tries=3)
+    except (fetch_curby.Failed, urllib.error.URLError, ValueError):
+        return None
+    stamps = [fetch_curby.content(p).get("payload", {}).get("timestamp") for p in latest or []]
+    stamps = [s for s in stamps if isinstance(s, str)]
+    if not stamps:
+        return None
+    days = []
+    for s in stamps:
+        t = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        t = t.astimezone(timezone.utc) if t.tzinfo else t.replace(tzinfo=timezone.utc)
+        days.append(t.date())
+    return max(days)
+
+
+def curby_decision(latest_day, first):
+    """0: nothing from CURBy-Q in or after the batch (score NIST only); NEEDS_HUMAN: it published
+    something on or after the batch's first day; UNREACHABLE: its state is unknown."""
+    if latest_day is None:
+        return UNREACHABLE
+    return 0 if latest_day < date.fromisoformat(first) else NEEDS_HUMAN
+
+
+def check_file(path):
+    """(days, days with a header, days for which the beacon returned nothing at all). Exits non-zero
+    if the file is incomplete or inconsistent (header_inbox.check_complete)."""
+    import header_inbox
+    records = header_inbox.load(path)
+    header_inbox.check_complete(path, records)        # exits non-zero on any problem
+    with_header = sum(1 for r in records if not r.get("noHeader"))
+    nothing = sum(1 for r in records if r.get("noHeader") and r.get("returned") is None)
+    return len(records), with_header, nothing
+
+
+def plausible(days, with_header, nothing):
+    """A batch is only claimed if the download looks like real beacon data: no day for which the beacon
+    returned nothing at all (an API change, or a beacon silent since then), and at least half the days
+    with a header. Otherwise a person looks first; nothing is scored."""
+    return nothing == 0 and 2 * with_header >= days
+
+
+def dump_record(rec):
+    """v2_scored.json in its fixed layout: one line per entry, so a new batch is a one-line diff."""
+    lines = ["{", f'  "note": {json.dumps(rec["note"], ensure_ascii=False)},',
+             f'  "run4": {json.dumps(rec["run4"])},', '  "batches": [']
+    lines += [f"    {json.dumps(b)}" + ("," if i < len(rec["batches"]) - 1 else "")
+              for i, b in enumerate(rec["batches"])]
+    lines += ["  ]", "}"]
+    return "\n".join(lines) + "\n"
+
+
+def results_section(s):
+    """Text of the RESULTS.md section for a scored batch, from header_inbox's JSON summary."""
+    rows = "\n".join(f"| {x['source']} | {x['N']:,} | {x['K']} | {x['N'] * 2 ** -16:.4f} | {x['p']:.3g} | "
+                     f"{x['z']:+.2f} |" for x in s["sources"])
+    c, pooled = s["controls"], s["pooled"]
+    word = {"null": "Null.", "evidence": "3σ evidence: to be tested on the next batch (CONVENTION_v2.txt, section 6).",
+            "candidate": "5σ candidate: not a detection; it must replicate on the next batch, on the other source "
+                         "and in a blinded rerun (CONVENTION_v2.txt, section 6)."}[s["level"]]
+    return f"""## Forward batch {s['batch']}: {s['first']} to {s['last']} (convention v2, scored automatically)
+
+Downloaded and scored once by the `v2-batches` GitHub workflow, after the batch ended, under
+[SCHEDULE_v2.txt](SCHEDULE_v2.txt) and the clarification above. Console output:
+[logs/v2_{s['batch']}_console.txt](logs/v2_{s['batch']}_console.txt); data: `data/v2/nist_{s['batch']}.jsonl`.
+
+| Source | Days with a header | Exact matches K | Chance expects | Exact p | Header-bit z |
+|---|---|---|---|---|---|
+{rows}
+
+Controls: mean K {c['K_mean']:.3f}, header-bit z {c['z_mean']:+.2f} ± {c['z_sd']:.2f}.
+All v2 days scored so far (run 4 and {', '.join(pooled['batches'])}): N = {pooled['N']:,}, K = {pooled['K']},
+p = {pooled['p']:.3g}.
+
+**Result.** {word}
+
+"""
+
+
+def record(summary_path, record_path=RECORD, results_path=RESULTS):
+    with open(summary_path) as f:
+        s = json.load(f)
+    with open(record_path) as f:
+        rec = json.load(f)
+    if any(b["batch"] == s["batch"] for b in rec["batches"]):
+        sys.exit(f"{s['batch']} is already in {record_path}")
+    if s["batch"] != f"F{len(rec['batches']) + 1}":
+        sys.exit(f"{s['batch']} is out of order; the next batch is F{len(rec['batches']) + 1}")
+    rec["batches"].append({"batch": s["batch"], "first": s["first"], "last": s["last"], "N": s["N"], "K": s["K"]})
+    with open(record_path, "w") as f:
+        f.write(dump_record(rec))
+    with open(results_path) as f:
+        text = f.read()
+    marker = "## Reproduce"
+    if marker not in text:
+        sys.exit(f"{results_path} has no '{marker}' section to insert before")
+    with open(results_path, "w") as f:
+        f.write(text.replace(marker, results_section(s) + marker, 1))
+
+
+def main(argv):
+    if len(argv) == 2 and argv[1] == "next":
+        print(json.dumps(next_batch()))
+    elif len(argv) == 4 and argv[1] == "curby-check":
+        day = latest_curby_day()
+        code = curby_decision(day, argv[2])
+        print({0: f"CURBy-Q: newest pulse {day}, before {argv[2]}: this batch is NIST only",
+               NEEDS_HUMAN: f"CURBy-Q published on {day}, inside or after {argv[2]}..{argv[3]}: a person must "
+                            f"add its days (SCHEDULE_v2.txt, section 4) before this batch is scored",
+               UNREACHABLE: "CURBy-Q could not be read: its days cannot be ruled out, so nothing is scored"}[code])
+        sys.exit(code)
+    elif len(argv) == 3 and argv[1] == "check-file":
+        n, h, nothing = check_file(argv[2])
+        print(f"{argv[2]}: {n} days, {h} with a header, {nothing} with no answer from the beacon")
+        if not plausible(n, h, nothing):
+            print("not plausible as beacon data (a day with no answer at all, or fewer than half the days with "
+                  "a header): a person must look before this batch is claimed; nothing is scored")
+            sys.exit(NEEDS_HUMAN)
+    elif len(argv) == 3 and argv[1] == "record":
+        record(argv[2])
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv)
