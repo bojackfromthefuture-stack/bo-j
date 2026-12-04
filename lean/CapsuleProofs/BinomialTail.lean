@@ -82,17 +82,11 @@ theorem binom_tail_le {N k : ℕ} (hk : k ≤ N) {p : ℝ} (hp0 : 0 ≤ p) (hp1 
 
 theorem choose_2998_4 : Nat.choose 2998 4 = 3359276605755 := by
   rw [Nat.choose_eq_descFactorial_div_factorial]
-  first
-    | (norm_num [Nat.descFactorial_succ, Nat.factorial_succ]; done)
-    | decide
-    | rfl
+  norm_num [Nat.descFactorial_succ, Nat.factorial_succ]
 
 theorem choose_2998_2 : Nat.choose 2998 2 = 4492503 := by
   rw [Nat.choose_eq_descFactorial_div_factorial]
-  first
-    | (norm_num [Nat.descFactorial_succ, Nat.factorial_succ]; done)
-    | decide
-    | rfl
+  norm_num [Nat.descFactorial_succ, Nat.factorial_succ]
 
 /-- Run 4: four exact matches in 2,998 headers would have p ≤ 1.8211×10⁻⁷ < 2.8665×10⁻⁷ (5σ). -/
 theorem four_matches_five_sigma :
