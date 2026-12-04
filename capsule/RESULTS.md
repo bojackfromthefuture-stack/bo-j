@@ -121,6 +121,18 @@ attempts is limited to less than 1.0×10⁻³ of days (fewer than 3 expected hea
 only some bits of the headers to fewer than 7.5×10⁻³ of them. Limits are one-sided: (max(z,0)+1.645)/√(header bits)
 and −ln(0.05)/N for the share of days.
 
+## Forward batches: clarification fixed before any is scored (4 Dec 2026)
+
+[SCHEDULE_v2.txt](SCHEDULE_v2.txt), section 5, says that with about 90 days in a batch one exact match gives
+"p = 1.3e-3 to 1.4e-3 (about 3 sigma)". That wording is loose, and it is superseded here, before batch F1 (or any
+other forward batch) has been downloaded or scored. The thresholds are those of
+[CONVENTION_v2.txt](CONVENTION_v2.txt), section 6, applied to the exact binomial p for N, the number of days in the
+batch that have a header (outage days do not count): p ≤ 1.35×10⁻³ is evidence, p ≤ 2.87×10⁻⁷ a candidate. So one
+exact match counts as 3σ evidence only if N ≤ 88 (p = 1.342×10⁻³ at 88 days, 1.357×10⁻³ at 89, 1.403×10⁻³ at 92);
+in a batch with more header days, one match is reported as null, with its p. Two matches give p ≤ 9.8×10⁻⁷ and three
+p ≤ 4.5×10⁻¹⁰ for any batch up to 92 days. The scorer already applies exactly these thresholds. Nothing else in the
+schedule changes. (Point raised by the independent audit of 4 Dec 2026.)
+
 ## Reproduce
 
 ```sh

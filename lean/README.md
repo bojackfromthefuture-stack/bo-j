@@ -5,11 +5,16 @@ that each proof follows from its assumptions. It says nothing about whether natu
 and it does not check data, the Python code, the hashing or the IBM code: those are checked by
 running, testing and auditing.
 
-Every pull request that touches `lean/` is checked on GitHub by Lean's official action
-(`.github/workflows/lean.yml`): it builds the proofs with warnings treated as errors, and an
-axiom audit fails the check if any theorem rests on `sorry`, `native_decide` or an axiom other
-than Lean's standard three (`propext`, `Classical.choice`, `Quot.sound`). The check runs on
-GitHub's free runner for public repositories and uses no secrets.
+Every pull request that touches `lean/`, and every push to the default branch that does, is checked on GitHub
+by Lean's official action (`.github/workflows/lean.yml`). Three things fail the check:
+1. any proof Lean does not accept (an error, which always fails the build);
+2. the words `sorry`, `admit` or `native_decide`, or an `axiom` declaration, anywhere in our `.lean` files;
+3. the axiom audit: a theorem in `CapsuleProofs` that rests on anything beyond Lean's standard three axioms
+   (`propext`, `Classical.choice`, `Quot.sound`), which also catches `sorry` and `native_decide` behind the scenes.
+
+Warnings do not fail the check. Lean prints one harmless suggestion per file (to adopt its newer "module" file
+layout), so treating warnings as errors would fail every build without adding anything to correctness. The check
+runs on GitHub's free runner for public repositories and uses no secrets.
 
 ## What is proved
 
@@ -19,8 +24,8 @@ GitHub's free runner for public repositories and uses no secrets.
 | `ZShift.lean` | `z_shift` | Forcing C of N bits (the rest fair) moves the expected z of convention v1 by exactly C/√N. |
 | `ZShift.lean` | `z_shift_64` | For the 21,371,904 bits scored under v1, forcing 64 bits moves z by between 0.0138 and 0.0139. |
 | `BinomialTail.lean` | `binom_tail_le` | For a binomial count, P(at least k successes) ≤ C(N,k) pᵏ. |
-| `BinomialTail.lean` | `two_matches_three_sigma` | Run 4 (2,998 headers, p = 2⁻¹⁶): two exact matches would give p ≤ 1.0460×10⁻³, below 3σ (1.3499×10⁻³). |
-| `BinomialTail.lean` | `four_matches_five_sigma` | Four exact matches would give p ≤ 1.8211×10⁻⁷, below 5σ (2.8665×10⁻⁷). |
+| `BinomialTail.lean` | `two_matches_bound`, `two_matches_three_sigma` | Run 4 (2,998 headers, p = 2⁻¹⁶): two exact matches would give p ≤ 1.0460×10⁻³, hence below 3σ (1.3499×10⁻³). |
+| `BinomialTail.lean` | `four_matches_bound`, `four_matches_five_sigma` | Four exact matches would give p ≤ 1.8211×10⁻⁷, hence below 5σ (2.8665×10⁻⁷). |
 | `Quantum.lean` | `no_signalling` | Any operation on system A alone (Kraus operators with ∑ Kᵢ†Kᵢ = 1) leaves B's reduced state unchanged: entanglement alone carries no message. |
 | `Quantum.lean` | `measure_bell`, `bell_B`, `copy_B` | Measuring A's half of the Bell pair (\|00⟩ + \|11⟩)/√2 leaves the classical mixture ½(\|00⟩⟨00\| + \|11⟩⟨11\|): B holds a classical copy of A's bit, and B's own state is I/2 before and after. |
 | `Quantum.lean` | `lloyd_operator`, `lloyd_output`, `lloyd_paradox_excluded` | Under Lloyd's post-selected time loop, a gun qubit that flips the loop qubit when it fires gets C = Tr_loop(gate) = diag(2, 0): every input ends with the gun not firing, and a certain firing has weight 0 (that history is excluded). |

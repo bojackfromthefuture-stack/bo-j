@@ -11,10 +11,10 @@ p-value for `K` matches is the tail `P(K' ≥ K) = ∑_{j ≥ K} C(N,j) pʲ (1-p
 least `k` successes is at most the expected number of `k`-element sets of successes.
 
 With the 2,998 headers scored in run 4 (2,717 NIST days and 281 CURBy-Q days):
-* `two_matches_three_sigma`: two exact matches give p ≤ 1.0460×10⁻³, below the one-sided 3σ
-  level 1.3499×10⁻³;
-* `four_matches_five_sigma`: four exact matches give p ≤ 1.8211×10⁻⁷, below the one-sided 5σ
-  level 2.8665×10⁻⁷.
+* `two_matches_bound`, `two_matches_three_sigma`: two exact matches give p ≤ 1.0460×10⁻³, below
+  the one-sided 3σ level 1.3499×10⁻³;
+* `four_matches_bound`, `four_matches_five_sigma`: four exact matches give p ≤ 1.8211×10⁻⁷, below
+  the one-sided 5σ level 2.8665×10⁻⁷.
 The bounds are upper bounds on the exact p-values (1.0147×10⁻³ and 1.7558×10⁻⁷), so the
 conclusions hold for the exact values too. The 3σ and 5σ levels are the standard normal tail
 values, taken here as given constants.
@@ -88,20 +88,32 @@ theorem choose_2998_2 : Nat.choose 2998 2 = 4492503 := by
   rw [Nat.choose_eq_descFactorial_div_factorial]
   norm_num [Nat.descFactorial_succ, Nat.factorial_succ]
 
-/-- Run 4: four exact matches in 2,998 headers would have p ≤ 1.8211×10⁻⁷ < 2.8665×10⁻⁷ (5σ). -/
-theorem four_matches_five_sigma :
+/-- Run 4: four exact matches in 2,998 headers would have p ≤ 1.8211×10⁻⁷. -/
+theorem four_matches_bound :
     ∑ j ∈ (Finset.range (2998 + 1)).filter (fun j => 4 ≤ j), bterm 2998 (1 / 65536) j
-      ≤ (28665 / 100000000000 : ℝ) := by
+      ≤ (18211 / 100000000000 : ℝ) := by
   refine (binom_tail_le (by norm_num) (by norm_num) (by norm_num)).trans ?_
   rw [choose_2998_4]
   norm_num
 
-/-- Run 4: two exact matches in 2,998 headers would have p ≤ 1.0460×10⁻³ < 1.3499×10⁻³ (3σ). -/
-theorem two_matches_three_sigma :
+/-- So four exact matches reach the one-sided 5σ level 2.8665×10⁻⁷. -/
+theorem four_matches_five_sigma :
+    ∑ j ∈ (Finset.range (2998 + 1)).filter (fun j => 4 ≤ j), bterm 2998 (1 / 65536) j
+      ≤ (28665 / 100000000000 : ℝ) :=
+  four_matches_bound.trans (by norm_num)
+
+/-- Run 4: two exact matches in 2,998 headers would have p ≤ 1.0460×10⁻³. -/
+theorem two_matches_bound :
     ∑ j ∈ (Finset.range (2998 + 1)).filter (fun j => 2 ≤ j), bterm 2998 (1 / 65536) j
-      ≤ (13499 / 10000000 : ℝ) := by
+      ≤ (10460 / 10000000 : ℝ) := by
   refine (binom_tail_le (by norm_num) (by norm_num) (by norm_num)).trans ?_
   rw [choose_2998_2]
   norm_num
+
+/-- So two exact matches reach the one-sided 3σ level 1.3499×10⁻³. -/
+theorem two_matches_three_sigma :
+    ∑ j ∈ (Finset.range (2998 + 1)).filter (fun j => 2 ≤ j), bterm 2998 (1 / 65536) j
+      ≤ (13499 / 10000000 : ℝ) :=
+  two_matches_bound.trans (by norm_num)
 
 end CapsuleProofs

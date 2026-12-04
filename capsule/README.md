@@ -90,7 +90,9 @@ python header_inbox.py score nist_daily.jsonl curbyq.jsonl    # curbyq.jsonl is 
 result can be tested on days that did not exist when the rule was written. Batch F1 is 3 Dec 2026 to 28 Feb 2027; after
 that, one batch per season (March–May, June–August, September–November, December–February). Each is scored once, after
 its last day ends (UTC), in order; F1 to F4 are scored whatever they show. Each report gives the batch alone and all v2
-days pooled. With about 90 days a batch, one exact match is about 3σ, two p ≈ 9×10⁻⁷, three p ≈ 4×10⁻¹⁰.
+days pooled. One exact match counts as 3σ evidence only if the batch has at most 88 days with a header (p ≤ 1.35×10⁻³);
+with 89–92 such days it is reported as null. Two matches give p ≈ 9×10⁻⁷ and three p ≈ 4×10⁻¹⁰ (see the
+clarification in [RESULTS.md](RESULTS.md)).
 [v2_scored.json](v2_scored.json) records what has been scored, and the scorer refuses a batch that is early, out of
 order, or already scored.
 

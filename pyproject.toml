@@ -11,3 +11,7 @@ test = ["pytest"]
 
 [project.scripts]
 chronopost = "chronopost.__main__:main"
+
+[tool.pytest.ini_options]
+# Only test_*.py files are tests; capsule/experiments/lab_null_test.py is a script, not a test.
+python_files = ["test_*.py"]

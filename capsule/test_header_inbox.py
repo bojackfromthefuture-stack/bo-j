@@ -1,7 +1,10 @@
 """Tests for header_inbox.py (CONVENTION_v2.txt). Run: python -m pytest test_header_inbox.py -q"""
 import hashlib, os
 import pytest
-import header_inbox as h
+
+pytest.importorskip("numpy")
+pytest.importorskip("scipy")
+import header_inbox as h  # noqa: E402  (needs numpy and scipy)
 
 
 def rec(ts, first_two_bytes, rest=b"\x00" * 62):
