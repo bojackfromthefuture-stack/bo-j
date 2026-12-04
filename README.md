@@ -81,4 +81,5 @@ axiom audit that rejects any unfinished proof.
 ```sh
 python -m pytest
 ```
-No required dependencies beyond the Python 3.10+ standard library; `gmpy2` is optional.
+No required dependencies beyond the Python 3.10+ standard library; `gmpy2` is optional. The capsule's tests need
+numpy and scipy (and qiskit for the hardware runner's tests); without them they are skipped.
