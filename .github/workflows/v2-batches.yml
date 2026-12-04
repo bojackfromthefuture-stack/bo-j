@@ -105,7 +105,8 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install numpy and scipy (exact files, checked by hash)
-        run: python -m pip install --require-hashes -r automation/requirements.txt
+        run: |
+          python -m pip install --only-binary :all: --require-hashes -r automation/requirements.txt
 
       - name: Next batch, and is it due?
         id: next
@@ -127,9 +128,17 @@ jobs:
             echo "go=no" >> "$GITHUB_OUTPUT"; exit 0
           fi
           titles=$(gh api --paginate "repos/$REPO/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100" --jq '.[].title')
-          if printf '%s\n' "$titles" | grep -Eq "^Forward batch $B (claimed|scored)"; then
-            echo "An issue shows $B was claimed before (its branch is gone). It is never scored again. Nothing to do."
-            echo "go=no" >> "$GITHUB_OUTPUT"; exit 0
+          if printf '%s\n' "$titles" | grep -Eq "^Forward batch $B scored"; then
+            echo "An issue shows $B was scored, but its branch is gone and its result is not in v2_scored.json."
+            echo "Its result stands: a person must recover it ($B.json in that run's artifact v2-$B-scoring) and"
+            echo "record it with 'v2_batch.py record'. It is never voided or scored again. Stopping so that you are told."
+            exit 1
+          fi
+          if printf '%s\n' "$titles" | grep -Eq "^Forward batch $B claimed"; then
+            echo "An issue shows $B was claimed but never scored, its branch is gone, and it is not in v2_scored.json."
+            echo "It is never scored again. A person must record it as void (see capsule/README.md) so that later"
+            echo "batches can go ahead. Stopping so that you are told."
+            exit 1
           fi
           echo "go=yes" >> "$GITHUB_OUTPUT"
 
@@ -180,17 +189,29 @@ jobs:
           url=$(gh issue create --title "Forward batch $B claimed: scoring in progress" --body "Workflow run $RUN_URL claimed batch $B and is scoring it once. The data is on branch \`results/$B\`. This issue is the permanent record that $B was claimed: it is never scored again, even if the branch is deleted.")
           echo "issue=${url##*/}" >> "$GITHUB_OUTPUT"
 
-      - name: Score once and record
+      - name: Score once, publish the raw result, then record it
         if: steps.claim.outcome == 'success'
         run: |
-          set -o pipefail
           B="${{ steps.next.outputs.batch }}"
-          python header_inbox.py batch "$B" "data/v2/nist_$B.jsonl" - "$RUNNER_TEMP/$B.json" 2>&1 | tee "$RUNNER_TEMP/v2_${B}_console.txt"
+          # 1. score once; whatever it prints is kept, even if it fails
+          set +e
+          python header_inbox.py batch "$B" "data/v2/nist_$B.jsonl" - "$RUNNER_TEMP/$B.json" > "$RUNNER_TEMP/v2_${B}_console.txt" 2>&1
+          status=$?
+          set -e
+          cat "$RUNNER_TEMP/v2_${B}_console.txt"
+          # 2. push the raw output to the claim branch at once, so a printed result can never be lost or voided
           cp "$RUNNER_TEMP/v2_${B}_console.txt" "logs/v2_${B}_console.txt"
-          cp "$RUNNER_TEMP/$B.json" "data/v2/result_$B.json"
-          python automation/v2_batch.py record "$RUNNER_TEMP/$B.json"
-          git add "logs/v2_${B}_console.txt" "data/v2/result_$B.json" v2_scored.json RESULTS.md
-          git commit -m "Forward batch $B scored once (convention v2)"
+          git add "logs/v2_${B}_console.txt"
+          if [ -f "$RUNNER_TEMP/$B.json" ]; then cp "$RUNNER_TEMP/$B.json" "data/v2/result_$B.json"; git add "data/v2/result_$B.json"; fi
+          git commit -m "Forward batch $B: raw scoring output (exit $status)"
+          git push origin "results/$B"
+          if [ "$status" != 0 ] || [ ! -f "data/v2/result_$B.json" ]; then echo "scoring failed (exit $status)"; exit 1; fi
+          LEVEL=$(python -c "import json; print(json.load(open('data/v2/result_$B.json'))['level'])")
+          gh issue edit "${{ steps.claim.outputs.issue }}" --title "Forward batch $B scored: $LEVEL"
+          # 3. record it in v2_scored.json and RESULTS.md
+          python automation/v2_batch.py record "data/v2/result_$B.json"
+          git add v2_scored.json RESULTS.md
+          git commit -m "Forward batch $B scored once (convention v2): recorded"
           git push origin "results/$B"
 
       - name: Keep the scoring log with the run
@@ -209,12 +230,11 @@ jobs:
           LEVEL=$(python -c "import json; print(json.load(open('data/v2/result_$B.json'))['level'])")
           URL="${{ github.server_url }}/$REPO/compare/${{ github.event.repository.default_branch }}...results/$B?expand=1"
           gh issue comment "${{ steps.claim.outputs.issue }}" --body "Batch $B was scored once. Result: **$LEVEL**. Console output, the RESULTS.md section and the scoring record are on branch \`results/$B\`. Open the pull request to review and merge it: $URL"
-          gh issue edit "${{ steps.claim.outputs.issue }}" --title "Forward batch $B scored: $LEVEL"
 
-      - name: Tell a person if anything failed
-        if: failure()
+      - name: Tell a person if anything failed or was cancelled
+        if: failure() || cancelled()
         run: |
           T="v2 forward batches: needs attention"
-          MSG="Run $RUN_URL stopped (batch ${{ steps.next.outputs.batch }}). Open the run to see which step failed. If the batch was claimed (results/${{ steps.next.outputs.batch }} or a 'claimed' issue exists) it will not be scored again automatically; the log of the scoring step, if it ran, is kept as a run artifact."
+          MSG="Run $RUN_URL stopped (batch ${{ steps.next.outputs.batch }}). Open the run to see which step failed. If the batch was claimed (results/${{ steps.next.outputs.batch }} or a 'claimed' issue exists) it is never scored again: if its result was recorded on the branch, review and merge it; if a result was printed but not recorded, it is on the branch (data/v2/result_B.json) or in the run artifact: record it (v2_batch.py record); only if no result exists at all, record it as void in a pull request (python automation/v2_batch.py void ${{ steps.next.outputs.batch }} \"reason\", see capsule/README.md) so later batches can go ahead. The log of the scoring step, if it ran, is kept as a run artifact."
           n=$(gh issue list --state open --author "app/github-actions" --search "in:title \"$T\"" --json number,title --jq "map(select(.title == \"$T\")) | .[0].number // empty")
           if [ -n "$n" ]; then gh issue comment "$n" --body "$MSG"; else gh issue create --title "$T" --body "$MSG"; fi

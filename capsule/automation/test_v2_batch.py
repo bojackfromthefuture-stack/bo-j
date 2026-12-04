@@ -121,3 +121,63 @@ def test_record_layout_is_one_line_per_batch(tmp_path):
     text = vb.dump_record(r)
     assert json.loads(text) == r
     assert '    {"batch": "F1", "first": "2026-12-03", "last": "2027-02-28", "N": 88, "K": 0}' in text.splitlines()
+
+
+def test_manual_batch_scoring_refuses_implausible_data(tmp_path):
+    first, last = h.batch_range("F1")
+    recs, d = [], first
+    while d <= last:
+        recs.append({"day": d.isoformat(), "noHeader": True, "returned": None})
+        d += timedelta(days=1)
+    p = tmp_path / "nist_F1.jsonl"
+    p.write_text("".join(json.dumps(r) + "\n" for r in recs))
+    (tmp_path / "nist_F1.jsonl.range").write_text(json.dumps({"first": first.isoformat(), "last": last.isoformat()}))
+    rec = _record(tmp_path)
+    with pytest.raises(SystemExit, match="Nothing was scored"):
+        h.score_batch("F1", str(p), "-", today=last + timedelta(days=1), record_path=str(rec))
+    assert not (tmp_path / "nist_F1.jsonl.scored").exists()          # refused before the once-only marker
+
+
+def test_void_lets_the_next_batch_go_ahead_and_is_left_out_of_pooling(tmp_path):
+    rec = _record(tmp_path)
+    results = tmp_path / "RESULTS.md"
+    results.write_text("# Results\n\n## Reproduce\n")
+    with pytest.raises(SystemExit):
+        vb.void("F1", "short", record_path=str(rec), results_path=str(results), checker=lambda n: None)      # a real reason is required
+    with pytest.raises(SystemExit):
+        vb.void("F2", "run failed after the claim", record_path=str(rec), results_path=str(results), checker=lambda n: None)  # order
+    vb.void("F1", "run failed after the claim; scoring log incomplete", record_path=str(rec), results_path=str(results),
+            checker=lambda n: None)
+    r = json.loads(rec.read_text())
+    assert r["batches"][0]["void"] is True and r["batches"][0]["batch"] == "F1"
+    assert "## Forward batch F1: 2026-12-03 to 2027-02-28 (void)" in results.read_text()
+    assert vb.next_batch(rec, today=date(2027, 6, 1))["batch"] == "F2"
+    nist, last = _nist_file(tmp_path, "F2")
+    out = tmp_path / "F2.json"
+    h.score_batch("F2", str(nist), "-", today=last + timedelta(days=1), record_path=str(rec), json_out=str(out))
+    s = json.loads(out.read_text())
+    assert s["pooled"]["N"] == 2998 + 92 and s["pooled"]["batches"] == ["F2"]   # F1 contributes nothing
+    with pytest.raises(SystemExit):
+        vb.void("F1", "again, which must be refused", record_path=str(rec), results_path=str(results), checker=lambda n: None)
+
+
+def test_a_batch_with_a_result_cannot_be_voided(tmp_path):
+    rec = _record(tmp_path)
+    results = tmp_path / "RESULTS.md"
+    results.write_text("## Reproduce\n")
+    with pytest.raises(SystemExit, match="cannot be voided"):
+        vb.void("F1", "result looked unwelcome, which must be refused", record_path=str(rec),
+                results_path=str(results), checker=lambda n: "issue #7 says F1 was scored")
+    def down(n):
+        raise OSError("network unreachable")
+    with pytest.raises(SystemExit, match="nothing was voided"):
+        vb.void("F1", "run failed after the claim", record_path=str(rec), results_path=str(results), checker=down)
+    assert json.loads(rec.read_text())["batches"] == []
+
+
+def test_log_shows_result():
+    crash = "=== F1: 2026-12-03 to 2027-02-28 (forward batch 1, SCHEDULE_v2.txt)\nTraceback (most recent call last):\n  json.decoder.JSONDecodeError: Expecting value\n"
+    assert not vb.log_shows_result(crash) and not vb.log_shows_result("")
+    assert not vb.log_shows_result("Traceback (most recent call last):\nJSONDecodeError: Expecting value\n")
+    assert vb.log_shows_result("[NIST-beacon-2.0] headers N = 88: full matches K = 0")
+    assert vb.log_shows_result("=== all v2 days scored so far (run 4 and F1): N = 3,086, K = 0")

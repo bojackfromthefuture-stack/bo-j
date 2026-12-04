@@ -1,0 +1,46 @@
+ENTANGLEMENT TIME CAPSULE - HARDWARE PLAN v3, ADDENDUM B: ARM TIMING, UNRESOLVED JOBS, USAGE UNITS
+
+Written 4 Dec 2026, after a second independent audit and its re-reviews, and before any circuit of this project
+has run on quantum hardware. It changes no number, schedule, threshold or analysis in HARDWARE_PLAN_v3.txt or
+addendum A. It makes one of v3's requirements hold on hardware, says what happens when a test job is
+interrupted or returns little or no data, and records how usage is read now that IBM counts it in resource
+units. Every rule below is enforced by experiments/run_hardware.py, from its ledger (logs/hardware/ledger.jsonl).
+
+1. Identical timing of the arms (v3 section 2 asks for "identical, plain timing"). In both the null test and
+   the short-gap test, arm A's flag is conditioned on the Bell bits and arm B's on the coin bits. A compiler
+   may start arm A's conditional as soon as the Bell bits exist, before the coins are measured, which would
+   shift arm A's coin measurements on hardware. Both circuits therefore end every measurement before a
+   barrier on all qubits, and only then apply the flag step and measure the flag. Before sending, the runner
+   checks that the compiled arms have the same operations, on the same qubits, in the same order, and stops
+   otherwise.
+
+2. Interrupted jobs, partial data and no data. Each send of a test is one attempt in the ledger. A test job
+   uses its 28-day window from the moment it is sent (addendum A, point 3). Then:
+   a. Outcome unknown. If the runner stops before the job's result arrives (Ctrl-C, a lost connection, an
+      error on this side), the job may still complete on IBM. That test is not sent again until the attempt is
+      resolved with "run_hardware.py retrieve JOB_ID", which sends nothing. If a send never received a job ID,
+      a person checks IBM's Workloads page: a job found there is linked to the attempt ("link"; a job ID
+      already in the ledger is refused, and retrieve stops unless the job is on the attempt's chip and was
+      created within an hour of the send; "unlink" undoes a wrong link, without changing the send time, and an
+      unlinked job ID is never retrieved or linked again) and retrieved; if there is none, the person records
+      that nothing reached IBM ("nodata", typed confirmation). The 28-day window, and every time the runner
+      shows for an attempt, run from its original send, not from when the attempt is linked, unlinked or
+      resolved.
+   b. Data. The job's results are first saved exactly as IBM's library returned them. If IBM returns results
+      for some or all of the job's pubs and at least one pub can be read, every returned pub is saved to disk
+      before the test is recorded as completed, then analysed as it is, with the numbers of planned, returned
+      and readable pubs and the shots reported. The test counts as completed and is never sent again. If no
+      returned pub can be read, the test is not recorded as completed and is not sent again; once the reading
+      is fixed, the same job is retrieved. The cost check reads its own results the same way, so a result
+      format this runner cannot read stops the plan before window 1.
+   c. No data. If IBM reports the job cancelled (for example at its time cap) or failed with no result, or
+      returns no pub results, the attempt is recorded as having no data, and the same test is sent again in
+      the next allowed window; the tests after it move back by one window each.
+
+3. Usage units. IBM now reports usage in resource units (1 RU = 1 minute of QPU time for standard workloads)
+   and may stop reporting the older seconds fields. The runner reads both. For the time left in the window it
+   uses the more cautious figure (larger use, smaller remainder) and assumes none is left if neither is
+   reported. For a finished job's cost it polls for both figures for up to about two minutes and uses the
+   larger of those that appeared (which can only lower the number of shots); with neither it stops. A real run
+   also refuses any version of the Qiskit packages other than the ones it was checked against
+   (experiments/requirements-ibm.txt).

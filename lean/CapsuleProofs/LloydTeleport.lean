@@ -1,7 +1,7 @@
 import CapsuleProofs.Quantum
 
 /-!
-# Where a message to the past could come from: post-selected teleportation
+# Post-selected teleportation: all outcomes kept versus one outcome kept
 
 Lloyd's time loop (P-CTC) works by post-selected teleportation. A Bell pair is made on qubits
 B and C in the past; C is available from then on. Later, a sender holding a message qubit S in
@@ -17,11 +17,13 @@ This file proves both halves of that statement, for any message state ρ:
 * `teleport_back_prob`: that outcome has probability Tr ρ / 4 = 1/4 for every message, so
   renormalising gives exactly ρ. The outcome alone tells nothing about the message.
 
-So the whole difference between "no message" and "a perfect message to the past" is one
-assumption: that only the |Φ⁺⟩ outcome is allowed. Ordinary quantum mechanics gives it
-probability 1/4; Lloyd's rule postulates that nature enforces it (and then renormalises).
-Every time-travel route of the study must pass through that assumption; the proofs below show
-it is also sufficient, in this model. Whether nature enforces it is a question for experiment.
+What is proved: in this protocol, keeping every outcome leaves C independent of ρ, and keeping
+only the |Φ⁺⟩ outcome leaves C in state ρ after renormalising, an outcome of probability 1/4.
+
+Interpretation, not formalised here: under Lloyd's rule (P-CTC), nature is postulated to allow
+only that outcome, which is how the rule would carry ρ "to the past". The proofs say nothing
+about time, about other protocols, or about whether nature follows Lloyd's rule; that last
+question is for experiment.
 -/
 
 namespace CapsuleProofs

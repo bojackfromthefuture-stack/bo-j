@@ -52,6 +52,10 @@ def build(arm):
     qc.measure(d, cda[0]); qc.measure(a, cda[1])
     # coins (measured in both arms so the arms are identical)
     qc.h(k1); qc.h(k2); qc.measure(k1, ck[0]); qc.measure(k2, ck[1])
+    # every measurement above ends before the flag step, in both arms: without this barrier the compiler may
+    # start arm A's conditional (which waits only for the Bell bits) before the coins are measured, giving the
+    # arms different timing on hardware (HARDWARE_PLAN_v3 section 2; addendum B, point 1)
+    qc.barrier()
     # flag
     reg = cda if arm == "A" else ck
     with qc.if_test((reg, 0)) as else_:

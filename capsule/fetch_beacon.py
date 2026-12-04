@@ -94,7 +94,7 @@ def main():
     if failed:
         print(f"\n{len(failed)} pulses could not be fetched (server problems). Run the same command again to fill them in")
         print("before testing; a test on an incomplete file still works, but the full set is the one that counts.")
-        return
+        sys.exit(1)
     print("\nNow run:")
     print(f'  python database_inbox.py file {out} "NIST-beacon-2.0/chain{a.chain}"')
 

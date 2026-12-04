@@ -105,8 +105,13 @@ def main():
     if failed:
         print(f"\n{len(failed)} days could not be fetched. Run the same command again before scoring.")
         sys.exit(1)
-    print(f"\nall {len(days):,} days saved. When CONVENTION_v2.txt is merged on GitHub, score once with:")
-    print(f"  python header_inbox.py score {a.out} curbyq.jsonl")
+    print(f"\nall {len(days):,} days saved.")
+    if a.batch:
+        print(f"To score forward batch {a.batch} (once, unless the v2-batches workflow does it):")
+        print(f"  python header_inbox.py batch {a.batch} {a.out} -")
+    else:
+        print("This is not a forward batch. Forward batches are scored only with --batch and header_inbox.py batch;")
+        print("run 4 (every day to 2 Dec 2026) is already scored and is not scored again.")
 
 
 if __name__ == "__main__":
