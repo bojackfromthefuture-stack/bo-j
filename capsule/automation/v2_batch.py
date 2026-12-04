@@ -3,7 +3,7 @@ Helpers for the automatic scoring of forward v2 batches (.github/workflows/v2-ba
 
   python automation/v2_batch.py next                       # which batch is next, and is it due? (JSON)
   python automation/v2_batch.py curby-check FIRST LAST     # exit 0: CURBy-Q published nothing from FIRST on
-  python automation/v2_batch.py check-file NIST_FILE       # exit 0: the daily file is complete and consistent
+  python automation/v2_batch.py check-file NIST_FILE       # exit 0: the daily file is complete and plausible
   python automation/v2_batch.py record RESULT_JSON         # add a scored batch to v2_scored.json and RESULTS.md
 
 Run from the capsule folder. Nothing here scores anything: scoring is header_inbox.py's "batch" mode, which
@@ -59,11 +59,31 @@ def curby_decision(latest_day, first):
 
 
 def check_file(path):
+    """(days, days with a header, days for which the beacon returned nothing at all). Exits non-zero
+    if the file is incomplete or inconsistent (header_inbox.check_complete)."""
     import header_inbox
     records = header_inbox.load(path)
     header_inbox.check_complete(path, records)        # exits non-zero on any problem
     with_header = sum(1 for r in records if not r.get("noHeader"))
-    return len(records), with_header
+    nothing = sum(1 for r in records if r.get("noHeader") and r.get("returned") is None)
+    return len(records), with_header, nothing
+
+
+def plausible(days, with_header, nothing):
+    """A batch is only claimed if the download looks like real beacon data: no day for which the beacon
+    returned nothing at all (an API change, or a beacon silent since then), and at least half the days
+    with a header. Otherwise a person looks first; nothing is scored."""
+    return nothing == 0 and 2 * with_header >= days
+
+
+def dump_record(rec):
+    """v2_scored.json in its fixed layout: one line per entry, so a new batch is a one-line diff."""
+    lines = ["{", f'  "note": {json.dumps(rec["note"], ensure_ascii=False)},',
+             f'  "run4": {json.dumps(rec["run4"])},', '  "batches": [']
+    lines += [f"    {json.dumps(b)}" + ("," if i < len(rec["batches"]) - 1 else "")
+              for i, b in enumerate(rec["batches"])]
+    lines += ["  ]", "}"]
+    return "\n".join(lines) + "\n"
 
 
 def results_section(s):
@@ -104,8 +124,7 @@ def record(summary_path, record_path=RECORD, results_path=RESULTS):
         sys.exit(f"{s['batch']} is out of order; the next batch is F{len(rec['batches']) + 1}")
     rec["batches"].append({"batch": s["batch"], "first": s["first"], "last": s["last"], "N": s["N"], "K": s["K"]})
     with open(record_path, "w") as f:
-        json.dump(rec, f, indent=2, ensure_ascii=False)
-        f.write("\n")
+        f.write(dump_record(rec))
     with open(results_path) as f:
         text = f.read()
     marker = "## Reproduce"
@@ -127,8 +146,12 @@ def main(argv):
                UNREACHABLE: "CURBy-Q could not be read: its days cannot be ruled out, so nothing is scored"}[code])
         sys.exit(code)
     elif len(argv) == 3 and argv[1] == "check-file":
-        n, h = check_file(argv[2])
-        print(f"{argv[2]}: {n} days, {h} with a header, complete")
+        n, h, nothing = check_file(argv[2])
+        print(f"{argv[2]}: {n} days, {h} with a header, {nothing} with no answer from the beacon")
+        if not plausible(n, h, nothing):
+            print("not plausible as beacon data (a day with no answer at all, or fewer than half the days with "
+                  "a header): a person must look before this batch is claimed; nothing is scored")
+            sys.exit(NEEDS_HUMAN)
     elif len(argv) == 3 and argv[1] == "record":
         record(argv[2])
     else:

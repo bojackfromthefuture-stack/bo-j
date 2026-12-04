@@ -5,13 +5,21 @@
 # - On its schedule (days 1-14 of March, June, September and December) or a manual run in "score" mode,
 #   it scores the next batch only if that batch has ended and has not been claimed or scored:
 #     1. finds the next batch from capsule/v2_scored.json; stops quietly if it has not ended;
-#     2. stops quietly if a branch results/<batch> already exists (claimed, awaiting your merge);
+#     2. stops quietly if the batch was ever claimed: a branch results/<batch> exists, or this workflow
+#        once opened an issue "Forward batch <batch> claimed/scored" (issues stay even if a branch is
+#        deleted, so a rejected result cannot be scored again);
 #     3. stops with an error if CURBy-Q published on or after the batch's first day, or cannot be read
-#        (a person must then decide, as SCHEDULE_v2.txt section 4 requires);
-#     4. downloads the batch's NIST days and checks the file is complete;
-#     5. pushes branch results/<batch> with the data BEFORE scoring, so a batch can never be scored twice;
-#     6. scores it once, records the result on that branch, and opens an issue asking you to review and
-#        merge it. Nothing reaches the default branch without your merge.
+#        (a person must then decide, as SCHEDULE_v2.txt section 4 requires; a manual run may record
+#        that CURBy-Q is confirmed silent when only its API is unreachable);
+#     4. downloads the batch's NIST days and stops for a person unless the file is complete and
+#        plausible (no day without any answer from the beacon, at least half the days with a header);
+#     5. claims the batch BEFORE scoring: pushes branch results/<batch> with the data and opens the
+#        "claimed" issue, so a batch can never be scored twice;
+#     6. scores it once, records the result on that branch, and turns the issue into a request to review
+#        and merge it. Nothing reaches the default branch without your merge (the ruleset on the default
+#        branch requires a pull request).
+# If any step fails, it opens (or adds to) an issue "v2 forward batches: needs attention" with a link to
+# the run, and the scoring log is kept as a run artifact.
 # It runs on GitHub's free runner for public repositories, uses only the automatic GITHUB_TOKEN, and has
 # a time limit. GitHub pauses scheduled workflows after 60 days without repository activity; if that
 # happens, run it by hand from the Actions tab (Run workflow, mode "score").
@@ -27,6 +35,10 @@ on:
         type: choice
         options: [dry-run, score]
         default: dry-run
+      curby_confirmed_silent:
+        description: "score mode only: CURBy-Q's API cannot be read, and you have confirmed it published nothing during the batch"
+        type: boolean
+        default: false
   pull_request:
     paths:
       - ".github/workflows/v2-batches.yml"
@@ -34,6 +46,7 @@ on:
       - "capsule/header_inbox.py"
       - "capsule/fetch_daily_nist.py"
       - "capsule/fetch_curby.py"
+      - "capsule/automation/requirements.txt"
 
 permissions:
   contents: read
@@ -79,6 +92,10 @@ jobs:
     permissions:
       contents: write
       issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     defaults:
       run:
         working-directory: capsule
@@ -87,8 +104,8 @@ jobs:
       - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
         with:
           python-version: "3.13"
-      - name: Install numpy and scipy
-        run: python -m pip install numpy==2.5.3 scipy==1.18.1
+      - name: Install numpy and scipy (exact files, checked by hash)
+        run: python -m pip install --require-hashes -r automation/requirements.txt
 
       - name: Next batch, and is it due?
         id: next
@@ -100,20 +117,38 @@ jobs:
           print(f"batch={n['batch']}\nfirst={n['first']}\nlast={n['last']}\ndue={'yes' if n['due'] else 'no'}")
           EOF
 
-      - name: Already claimed?
+      - name: Ever claimed? (branch, or an issue this workflow opened)
         id: claimed
         if: steps.next.outputs.due == 'yes'
         run: |
-          if git ls-remote --exit-code origin "refs/heads/results/${{ steps.next.outputs.batch }}" > /dev/null; then
-            echo "results/${{ steps.next.outputs.batch }} exists: this batch is claimed and awaits your merge. Nothing to do."
-            echo "go=no" >> "$GITHUB_OUTPUT"
-          else
-            echo "go=yes" >> "$GITHUB_OUTPUT"
+          B="${{ steps.next.outputs.batch }}"
+          if git ls-remote --exit-code origin "refs/heads/results/$B" > /dev/null; then
+            echo "results/$B exists: this batch is claimed and awaits your merge. Nothing to do."
+            echo "go=no" >> "$GITHUB_OUTPUT"; exit 0
           fi
+          titles=$(gh api --paginate "repos/$REPO/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100" --jq '.[].title')
+          if printf '%s\n' "$titles" | grep -Eq "^Forward batch $B (claimed|scored)"; then
+            echo "An issue shows $B was claimed before (its branch is gone). It is never scored again. Nothing to do."
+            echo "go=no" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "go=yes" >> "$GITHUB_OUTPUT"
 
       - name: CURBy-Q check
+        id: curby
         if: steps.next.outputs.due == 'yes' && steps.claimed.outputs.go == 'yes'
-        run: python automation/v2_batch.py curby-check "${{ steps.next.outputs.first }}" "${{ steps.next.outputs.last }}"
+        env:
+          CONFIRMED_SILENT: ${{ github.event_name == 'workflow_dispatch' && inputs.curby_confirmed_silent }}
+        run: |
+          set +e
+          python automation/v2_batch.py curby-check "${{ steps.next.outputs.first }}" "${{ steps.next.outputs.last }}"
+          code=$?
+          set -e
+          if [ "$code" = 0 ]; then echo "note=CURBy-Q checked: nothing published during the batch" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$code" = 3 ] && [ "$CONFIRMED_SILENT" = "true" ]; then
+            echo "CURBy-Q unreachable; the person who started this run confirmed it published nothing during the batch."
+            echo "note=CURBy-Q unreachable; confirmed silent by the person who started run ${{ github.run_id }}" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          exit "$code"
 
       - name: Download the batch's NIST days and check the file
         if: steps.next.outputs.due == 'yes' && steps.claimed.outputs.go == 'yes'
@@ -122,7 +157,8 @@ jobs:
           python fetch_daily_nist.py --batch "$B"
           python automation/v2_batch.py check-file "nist_$B.jsonl"
 
-      - name: Claim the batch (push the data before scoring)
+      - name: Claim the batch (push the data and open the issue before scoring)
+        id: claim
         if: steps.next.outputs.due == 'yes' && steps.claimed.outputs.go == 'yes'
         run: |
           B="${{ steps.next.outputs.batch }}"
@@ -134,35 +170,51 @@ jobs:
           {
             echo "Batch $B (${{ steps.next.outputs.first }} to ${{ steps.next.outputs.last }}) claimed for scoring."
             echo "Claimed at: $(date -u +%Y-%m-%dT%H:%M:%SZ) by workflow run ${{ github.run_id }}."
+            echo "${{ steps.curby.outputs.note }}."
             echo "SHA-256 of the data file, fixed before scoring:"
             sha256sum "data/v2/nist_$B.jsonl"
           } > "data/v2/CLAIM_$B.txt"
           git add data/v2
           git commit -m "Claim forward batch $B: NIST data fixed before scoring"
           git push origin "results/$B"
+          url=$(gh issue create --title "Forward batch $B claimed: scoring in progress" --body "Workflow run $RUN_URL claimed batch $B and is scoring it once. The data is on branch \`results/$B\`. This issue is the permanent record that $B was claimed: it is never scored again, even if the branch is deleted.")
+          echo "issue=${url##*/}" >> "$GITHUB_OUTPUT"
 
       - name: Score once and record
-        if: steps.next.outputs.due == 'yes' && steps.claimed.outputs.go == 'yes'
+        if: steps.claim.outcome == 'success'
         run: |
           set -o pipefail
           B="${{ steps.next.outputs.batch }}"
-          python header_inbox.py batch "$B" "data/v2/nist_$B.jsonl" - "$RUNNER_TEMP/$B.json" 2>&1 | tee "logs/v2_${B}_console.txt"
-          python automation/v2_batch.py record "$RUNNER_TEMP/$B.json"
+          python header_inbox.py batch "$B" "data/v2/nist_$B.jsonl" - "$RUNNER_TEMP/$B.json" 2>&1 | tee "$RUNNER_TEMP/v2_${B}_console.txt"
+          cp "$RUNNER_TEMP/v2_${B}_console.txt" "logs/v2_${B}_console.txt"
           cp "$RUNNER_TEMP/$B.json" "data/v2/result_$B.json"
-          git add -A data/v2 logs v2_scored.json RESULTS.md
+          python automation/v2_batch.py record "$RUNNER_TEMP/$B.json"
+          git add "logs/v2_${B}_console.txt" "data/v2/result_$B.json" v2_scored.json RESULTS.md
           git commit -m "Forward batch $B scored once (convention v2)"
           git push origin "results/$B"
 
+      - name: Keep the scoring log with the run
+        if: always() && steps.claim.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: v2-${{ steps.next.outputs.batch }}-scoring
+          path: ${{ runner.temp }}/*${{ steps.next.outputs.batch }}*
+          if-no-files-found: ignore
+          retention-days: 90
+
       - name: Ask for review
-        if: steps.next.outputs.due == 'yes' && steps.claimed.outputs.go == 'yes'
-        env:
-          GH_TOKEN: ${{ github.token }}
+        if: steps.claim.outcome == 'success'
         run: |
           B="${{ steps.next.outputs.batch }}"
           LEVEL=$(python -c "import json; print(json.load(open('data/v2/result_$B.json'))['level'])")
-          URL="${{ github.server_url }}/${{ github.repository }}/compare/${{ github.event.repository.default_branch }}...results/$B?expand=1"
-          gh issue create --title "Forward batch $B scored: $LEVEL" --body "Batch $B was downloaded and scored once by workflow run ${{ github.run_id }}.
+          URL="${{ github.server_url }}/$REPO/compare/${{ github.event.repository.default_branch }}...results/$B?expand=1"
+          gh issue comment "${{ steps.claim.outputs.issue }}" --body "Batch $B was scored once. Result: **$LEVEL**. Console output, the RESULTS.md section and the scoring record are on branch \`results/$B\`. Open the pull request to review and merge it: $URL"
+          gh issue edit "${{ steps.claim.outputs.issue }}" --title "Forward batch $B scored: $LEVEL"
 
-          Result: **$LEVEL**. Console output and the RESULTS.md section are on branch \`results/$B\`.
-
-          Open the pull request to review and merge it: $URL"
+      - name: Tell a person if anything failed
+        if: failure()
+        run: |
+          T="v2 forward batches: needs attention"
+          MSG="Run $RUN_URL stopped (batch ${{ steps.next.outputs.batch }}). Open the run to see which step failed. If the batch was claimed (results/${{ steps.next.outputs.batch }} or a 'claimed' issue exists) it will not be scored again automatically; the log of the scoring step, if it ran, is kept as a run artifact."
+          n=$(gh issue list --state open --author "app/github-actions" --search "in:title \"$T\"" --json number,title --jq "map(select(.title == \"$T\")) | .[0].number // empty")
+          if [ -n "$n" ]; then gh issue comment "$n" --body "$MSG"; else gh issue create --title "$T" --body "$MSG"; fi

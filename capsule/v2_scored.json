@@ -1,5 +1,6 @@
 {
   "note": "Convention v2 scoring record (SCHEDULE_v2.txt). Updated only through a merged pull request, after each scoring.",
   "run4": {"first": "2018-07-23", "last": "2026-12-02", "N": 2998, "K": 0},
-  "batches": []
+  "batches": [
+  ]
 }

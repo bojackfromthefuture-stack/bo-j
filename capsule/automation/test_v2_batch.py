@@ -50,7 +50,8 @@ def _nist_file(tmp_path, name, drop=None):
 
 def test_check_file(tmp_path):
     p, _ = _nist_file(tmp_path, "F1")
-    assert vb.check_file(str(p)) == (88, 88)
+    assert vb.check_file(str(p)) == (88, 88, 0)
+    assert vb.plausible(88, 88, 0)
     bad, _ = _nist_file(tmp_path, "F2", drop=date(2027, 4, 1))
     with pytest.raises(SystemExit):
         vb.check_file(str(bad))
@@ -95,3 +96,28 @@ def test_results_section_wording():
          "pooled": {"N": 3086, "K": 1, "p": 0.046, "batches": ["F1"]}}
     t = vb.results_section(s)
     assert "3σ evidence" in t and "| NIST-beacon-2.0 | 88 | 1 |" in t and "run 4 and F1" in t
+
+
+def test_all_404_batch_is_not_plausible(tmp_path):
+    first, last = h.batch_range("F1")
+    recs, d = [], first
+    while d <= last:                       # what an API change would produce: every day 404 -> no header
+        recs.append({"day": d.isoformat(), "noHeader": True, "returned": None})
+        d += timedelta(days=1)
+    p = tmp_path / "nist_F1.jsonl"
+    p.write_text("".join(json.dumps(r) + "\n" for r in recs))
+    (tmp_path / "nist_F1.jsonl.range").write_text(json.dumps({"first": first.isoformat(), "last": last.isoformat()}))
+    n, w, nothing = vb.check_file(str(p))
+    assert (n, w, nothing) == (88, 0, 88) and not vb.plausible(n, w, nothing)
+    assert not vb.plausible(88, 87, 1)          # even one day with no answer at all stops for a person
+    assert not vb.plausible(88, 43, 0)          # fewer than half the days with a header
+    assert vb.plausible(88, 44, 0)              # an outage (the beacon answered with another day's pulse) is fine
+
+
+def test_record_layout_is_one_line_per_batch(tmp_path):
+    rec = _record(tmp_path)
+    r = json.loads(rec.read_text())
+    r["batches"].append({"batch": "F1", "first": "2026-12-03", "last": "2027-02-28", "N": 88, "K": 0})
+    text = vb.dump_record(r)
+    assert json.loads(text) == r
+    assert '    {"batch": "F1", "first": "2026-12-03", "last": "2027-02-28", "N": 88, "K": 0}' in text.splitlines()
