@@ -48,7 +48,7 @@ opens it. It can be made **quantum-resistant**:
 | Variable-length encoding of the puzzle solution | Fixed-length I2OSP encoding to `len(n)` bytes |
 | Ciphertext length = message length | ISO 7816-4 padding up to a 256-byte bucket (`--pad`) |
 | Loose JSON parsing | Strict types, version and format check, strict base64, size limits |
-| p and q could be close (Fermat factoring) | Top two bits set, exact bit length, and a gap of >= half-100 bits required |
+| p and q could be close (Fermat factoring) | Top two bits set, exact bit length, and |p - q| longer than half-100 bits required |
 | A crash lost all opening progress | Atomic, capsule-bound checkpoints (`open --checkpoint`) |
 
 ## Threat model and limits (read these)

@@ -57,7 +57,7 @@ def cmd_open(a):
     with open(a.capsule) as f:
         cap = future.TimeCapsule.from_json(f.read(), min_bits=0 if a.allow_insecure else future.MIN_MODULUS_BITS)
     if cap.note:
-        print(f"note (authenticated): {cap.note}", file=sys.stderr)
+        print(f"note (not yet verified; checked when the capsule opens): {cap.note}", file=sys.stderr)
     work = []
     if cap.uses_rsw:
         work.append(f"{cap.t:,} squarings ({future.BACKEND})")
@@ -68,6 +68,8 @@ def cmd_open(a):
     msg = future.open_capsule(cap, progress=None if a.parallel else _bar,
                               checkpoint=a.checkpoint, parallel=a.parallel)
     print(f"opened in {time.perf_counter() - start:.1f}s", file=sys.stderr)
+    if cap.note:
+        print("note verified: it is authentic (covered by the capsule's MAC)", file=sys.stderr)
     sys.stdout.buffer.write(msg + b"\n")
 
 

@@ -129,6 +129,16 @@ def check_complete(path, records):
 RECORD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "v2_scored.json")
 
 
+def plausible(records):
+    """A daily download is scored only if it looks like real beacon data: no day for which the beacon
+    returned nothing at all (an API change, or a beacon silent since then), and at least half the days
+    with a header. Returns (ok, days, days with a header, days with no answer)."""
+    days = len(records)
+    with_header = sum(1 for r in records if not r.get("noHeader"))
+    nothing = sum(1 for r in records if r.get("noHeader") and r.get("returned") is None)
+    return (nothing == 0 and 2 * with_header >= days), days, with_header, nothing
+
+
 def batch_range(name):
     """(first, last) days of forward batch F1, F2, ... (SCHEDULE_v2.txt, section 2)."""
     if not (name[:1] == "F" and name[1:].isdigit() and int(name[1:]) >= 1):
@@ -162,6 +172,11 @@ def score_batch(name, nist_path, curby_path, today=None, record_path=RECORD, jso
         sys.exit(f"{nist_path}.scored exists: this file was already scored here. A batch is scored once.")
     nist = load(nist_path)
     check_complete(nist_path, nist)
+    ok, n_days, n_hdr, n_none = plausible(nist)
+    if not ok:
+        sys.exit(f"{nist_path}: {n_days} days, {n_hdr} with a header, {n_none} with no answer from the beacon. That "
+                 f"does not look like real beacon data (a day with no answer at all, or fewer than half the days "
+                 f"with a header). Nothing was scored; a person must look first.")
     with open(nist_path + ".range") as f:
         r = json.load(f)
     if (r["first"], r["last"]) != (first.isoformat(), last.isoformat()):
@@ -176,8 +191,9 @@ def score_batch(name, nist_path, curby_path, today=None, record_path=RECORD, jso
     print(f"=== {name}: {first} to {last} (forward batch {len(done) + 1}, SCHEDULE_v2.txt)")
     res = analyse(by)
     report(res)
-    N = rec["run4"]["N"] + sum(b["N"] for b in rec["batches"]) + res["N"]
-    K = rec["run4"]["K"] + sum(b["K"] for b in rec["batches"]) + res["K"]
+    scored = [b for b in rec["batches"] if not b.get("void")]          # void batches carry no data
+    N = rec["run4"]["N"] + sum(b["N"] for b in scored) + res["N"]
+    K = rec["run4"]["K"] + sum(b["K"] for b in scored) + res["K"]
     p = binom.sf(K - 1, N, P_HDR) if K > 0 else 1.0
     print(f"=== all v2 days scored so far (run 4 and F1..{name}): N = {N:,}, K = {K}, "
           f"chance expects {N * P_HDR:.3f}, p = {p:.3g}")
@@ -194,7 +210,7 @@ def score_batch(name, nist_path, curby_path, today=None, record_path=RECORD, jso
                                 "z_mean": float(res["ctrl_z"][0]), "z_sd": float(res["ctrl_z"][1]),
                                 "z_share": float(res["ctrl_z_share"])},
                    "pooled": {"N": int(N), "K": int(K), "p": float(p),
-                              "batches": [b["batch"] for b in rec["batches"]] + [name]}}
+                              "batches": [b["batch"] for b in scored] + [name]}}
         with open(json_out, "w") as f:
             json.dump(summary, f, indent=1)
     return res

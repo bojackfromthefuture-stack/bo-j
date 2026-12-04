@@ -105,7 +105,8 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install numpy and scipy (exact files, checked by hash)
-        run: python -m pip install --require-hashes -r automation/requirements.txt
+        run: |
+          python -m pip install --only-binary :all: --require-hashes -r automation/requirements.txt
 
       - name: Next batch, and is it due?
         id: next
@@ -128,8 +129,10 @@ jobs:
           fi
           titles=$(gh api --paginate "repos/$REPO/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100" --jq '.[].title')
           if printf '%s\n' "$titles" | grep -Eq "^Forward batch $B (claimed|scored)"; then
-            echo "An issue shows $B was claimed before (its branch is gone). It is never scored again. Nothing to do."
-            echo "go=no" >> "$GITHUB_OUTPUT"; exit 0
+            echo "An issue shows $B was claimed before, but its branch is gone and it is not in v2_scored.json."
+            echo "It is never scored again. A person must record it as void (see capsule/README.md) so that"
+            echo "later batches can go ahead. Stopping so that you are told."
+            exit 1
           fi
           echo "go=yes" >> "$GITHUB_OUTPUT"
 
@@ -215,6 +218,6 @@ jobs:
         if: failure()
         run: |
           T="v2 forward batches: needs attention"
-          MSG="Run $RUN_URL stopped (batch ${{ steps.next.outputs.batch }}). Open the run to see which step failed. If the batch was claimed (results/${{ steps.next.outputs.batch }} or a 'claimed' issue exists) it will not be scored again automatically; the log of the scoring step, if it ran, is kept as a run artifact."
+          MSG="Run $RUN_URL stopped (batch ${{ steps.next.outputs.batch }}). Open the run to see which step failed. If the batch was claimed (results/${{ steps.next.outputs.batch }} or a 'claimed' issue exists) it is never scored again: if its result was recorded on the branch, review and merge it; otherwise record it as void in a pull request (python automation/v2_batch.py void ${{ steps.next.outputs.batch }} \"reason\", see capsule/README.md) so later batches can go ahead. The log of the scoring step, if it ran, is kept as a run artifact."
           n=$(gh issue list --state open --author "app/github-actions" --search "in:title \"$T\"" --json number,title --jq "map(select(.title == \"$T\")) | .[0].number // empty")
           if [ -n "$n" ]; then gh issue comment "$n" --body "$MSG"; else gh issue create --title "$T" --body "$MSG"; fi

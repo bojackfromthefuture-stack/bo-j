@@ -121,3 +121,40 @@ def test_record_layout_is_one_line_per_batch(tmp_path):
     text = vb.dump_record(r)
     assert json.loads(text) == r
     assert '    {"batch": "F1", "first": "2026-12-03", "last": "2027-02-28", "N": 88, "K": 0}' in text.splitlines()
+
+
+def test_manual_batch_scoring_refuses_implausible_data(tmp_path):
+    first, last = h.batch_range("F1")
+    recs, d = [], first
+    while d <= last:
+        recs.append({"day": d.isoformat(), "noHeader": True, "returned": None})
+        d += timedelta(days=1)
+    p = tmp_path / "nist_F1.jsonl"
+    p.write_text("".join(json.dumps(r) + "\n" for r in recs))
+    (tmp_path / "nist_F1.jsonl.range").write_text(json.dumps({"first": first.isoformat(), "last": last.isoformat()}))
+    rec = _record(tmp_path)
+    with pytest.raises(SystemExit, match="Nothing was scored"):
+        h.score_batch("F1", str(p), "-", today=last + timedelta(days=1), record_path=str(rec))
+    assert not (tmp_path / "nist_F1.jsonl.scored").exists()          # refused before the once-only marker
+
+
+def test_void_lets_the_next_batch_go_ahead_and_is_left_out_of_pooling(tmp_path):
+    rec = _record(tmp_path)
+    results = tmp_path / "RESULTS.md"
+    results.write_text("# Results\n\n## Reproduce\n")
+    with pytest.raises(SystemExit):
+        vb.void("F1", "short", record_path=str(rec), results_path=str(results))      # a real reason is required
+    with pytest.raises(SystemExit):
+        vb.void("F2", "run failed after the claim", record_path=str(rec), results_path=str(results))  # order
+    vb.void("F1", "run failed after the claim; scoring log incomplete", record_path=str(rec), results_path=str(results))
+    r = json.loads(rec.read_text())
+    assert r["batches"][0]["void"] is True and r["batches"][0]["batch"] == "F1"
+    assert "## Forward batch F1: 2026-12-03 to 2027-02-28 (void)" in results.read_text()
+    assert vb.next_batch(rec, today=date(2027, 6, 1))["batch"] == "F2"
+    nist, last = _nist_file(tmp_path, "F2")
+    out = tmp_path / "F2.json"
+    h.score_batch("F2", str(nist), "-", today=last + timedelta(days=1), record_path=str(rec), json_out=str(out))
+    s = json.loads(out.read_text())
+    assert s["pooled"]["N"] == 2998 + 92 and s["pooled"]["batches"] == ["F2"]   # F1 contributes nothing
+    with pytest.raises(SystemExit):
+        vb.void("F1", "again, which must be refused", record_path=str(rec), results_path=str(results))

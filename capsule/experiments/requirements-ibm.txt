@@ -1,0 +1,5 @@
+# The exact versions run_hardware.py was written and audited against. A real run refuses any other version.
+#   pip install -r requirements-ibm.txt
+qiskit==2.6.2
+qiskit-aer==0.18.4
+qiskit-ibm-runtime==0.52.1

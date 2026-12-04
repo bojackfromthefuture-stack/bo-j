@@ -122,6 +122,12 @@ repositories after 60 days without activity, and batches are 77–90 days apart.
 batches*, *Run workflow*, mode `score`. Mode `dry-run` (the default) only tests the pipeline and scores nothing. If you
 score a batch by hand instead, do not also let the workflow run for it.
 
+**If a batch cannot be scored properly** (a run failed after the claim, or its data proved wrong), do not delete its
+branch (the `protect-results` ruleset forbids it anyway). Record it as void in a pull request instead:
+`python automation/v2_batch.py void F1 "reason"`, then commit `v2_scored.json` and `RESULTS.md`. A void batch is used
+up: it is never scored, it is left out of every pooled result, its branch and any result a run printed stay public, and
+the next batch can go ahead. A batch whose result was recorded stands; voiding is for technical failures only.
+
 Results are in [RESULTS.md](RESULTS.md). All four runs are null. Under v1: NIST's beacon over three batches (about 9.5
 days, 7.0 million bits, fewer than 8.6×10⁻⁴ steered) and CURBy-Q's 14.3 million Bell-test bits (fewer than 6.1×10⁻⁴);
 across all 21.4 million bits, fewer than 5.5×10⁻⁴ were steered (95%). Under v2: no exact header in 2,998 days, and fewer
@@ -143,10 +149,12 @@ which is not in this repository.
 | `review_checks.py` | Independent checks: classical-copy equivalence, T1 memory error, exact binomial counts, Deutsch fixed point |
 
 ```sh
-pip install numpy scipy qiskit qiskit-aer qiskit-ibm-runtime
+pip install numpy scipy -r experiments/requirements-ibm.txt
 ```
 
-Tested with Python 3.13, qiskit 2.6.2, qiskit-aer 0.18.4, qiskit-ibm-runtime 0.52.1, numpy 2.5.3 and scipy 1.18.1.
+Tested with Python 3.13, qiskit 2.6.2, qiskit-aer 0.18.4, qiskit-ibm-runtime 0.52.1, numpy 2.5.3 and scipy 1.18.1. A real
+run of `run_hardware.py` refuses any other version of the three Qiskit packages
+([experiments/requirements-ibm.txt](experiments/requirements-ibm.txt)), because IBM's API changes between releases.
 
 ### Running on a real IBM chip, free, over three windows
 
@@ -177,12 +185,19 @@ these fail:
   job is placed against that day's calibration, so the two short-gap parts will usually use different qubits);
 - you type `YES` after seeing the chip, the shots and the projected time.
 
+IBM now counts usage in resource units (1 RU = 1 minute of QPU time for standard workloads) and may stop reporting the
+older seconds fields; the runner reads both and uses the more cautious figure, and with neither it assumes 0 s are left.
 Every job also carries `max_execution_time`, so IBM itself stops it at its cap (15 s for a cost check). If the runner
 is interrupted while a test job is waiting, the job still runs on IBM: `python run_hardware.py retrieve JOB_ID` fetches
 its result later without sending anything, and the data count as that window's test.
 
-One-time setup: on IBM Quantum Platform, create an Open Plan instance (us-east) and copy your API key and the
-instance's CRN, then run in Python (the key stays on your computer):
+One-time setup, before window 1:
+1. On IBM Quantum Platform, open the **Instances** page and make sure your account has **only one instance, on the Open
+   Plan** (us-east). IBM charges only non-Open instances (such as Pay-As-You-Go); if any other instance exists, delete it
+   or stop here.
+2. Copy your API key and that instance's **CRN** (the long `crn:v1:...` string, not its name).
+3. Install the pinned packages (above), then run in Python on your own computer (the key never goes in this repository,
+   its logs or a chat):
 
 ```python
 from qiskit_ibm_runtime import QiskitRuntimeService
@@ -190,11 +205,14 @@ QiskitRuntimeService.save_account(channel="ibm_quantum_platform", token="<API ke
                                   instance="<Open Plan instance CRN>", set_as_default=True)
 ```
 
-Then, from `experiments/`, start with the free check, which sends nothing:
+Then, from `experiments/`, start with the check, which sends nothing:
 
 ```sh
 python run_hardware.py check
 ```
+
+It must show the instance with `plan` containing "Open", `pricing: 'free'`, and about 600 s of free time left. If it
+shows anything else, stop there: do not run `cost`.
 
 Add `--fake` to any command to rehearse locally on IBM's simulated chip; rehearsal files go to
 `logs/hardware/rehearsal/`, which git ignores and a real run never reads. `test_run_hardware.py` checks the safeguards:

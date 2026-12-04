@@ -5,6 +5,7 @@ Helpers for the automatic scoring of forward v2 batches (.github/workflows/v2-ba
   python automation/v2_batch.py curby-check FIRST LAST     # exit 0: CURBy-Q published nothing from FIRST on
   python automation/v2_batch.py check-file NIST_FILE       # exit 0: the daily file is complete and plausible
   python automation/v2_batch.py record RESULT_JSON         # add a scored batch to v2_scored.json and RESULTS.md
+  python automation/v2_batch.py void BATCH "REASON"        # record a claimed batch that could not be scored properly
 
 Run from the capsule folder. Nothing here scores anything: scoring is header_inbox.py's "batch" mode, which
 refuses a batch that is early, out of order or already scored.
@@ -64,15 +65,12 @@ def check_file(path):
     import header_inbox
     records = header_inbox.load(path)
     header_inbox.check_complete(path, records)        # exits non-zero on any problem
-    with_header = sum(1 for r in records if not r.get("noHeader"))
-    nothing = sum(1 for r in records if r.get("noHeader") and r.get("returned") is None)
-    return len(records), with_header, nothing
+    _, days, with_header, nothing = header_inbox.plausible(records)
+    return days, with_header, nothing
 
 
 def plausible(days, with_header, nothing):
-    """A batch is only claimed if the download looks like real beacon data: no day for which the beacon
-    returned nothing at all (an API change, or a beacon silent since then), and at least half the days
-    with a header. Otherwise a person looks first; nothing is scored."""
+    """Same rule as header_inbox.plausible, from the counts."""
     return nothing == 0 and 2 * with_header >= days
 
 
@@ -111,6 +109,38 @@ p = {pooled['p']:.3g}.
 **Result.** {word}
 
 """
+
+
+def void(name, reason, record_path=RECORD, results_path=RESULTS):
+    """Record batch NAME as void: it was claimed but could not be scored properly (for example the run failed
+    after the claim, or its data proved wrong). The batch is used up: it is never scored, its N and K are left
+    out of every pooled result, and the next batch can go ahead. Its branch, and any result a run printed,
+    stay public. Meant to be committed in a pull request that a person reviews."""
+    from header_inbox import batch_range
+    reason = " ".join(reason.split())
+    if len(reason) < 10:
+        sys.exit("give a reason of at least a few words; it is published")
+    with open(record_path) as f:
+        rec = json.load(f)
+    if any(b["batch"] == name for b in rec["batches"]):
+        sys.exit(f"{name} is already in {record_path}")
+    if name != f"F{len(rec['batches']) + 1}":
+        sys.exit(f"{name} is out of order; the next batch is F{len(rec['batches']) + 1}")
+    first, last = batch_range(name)
+    rec["batches"].append({"batch": name, "first": first.isoformat(), "last": last.isoformat(), "void": True,
+                           "reason": reason})
+    with open(record_path, "w") as f:
+        f.write(dump_record(rec))
+    with open(results_path) as f:
+        text = f.read()
+    section = (f"## Forward batch {name}: {first} to {last} (void)\n\nThis batch was claimed but not scored "
+               f"properly, so it is recorded as void: it is never scored, and it is left out of every pooled "
+               f"result. Reason: {reason}\nIts branch `results/{name}`, and any result a run printed, stay public.\n\n")
+    marker = "## Reproduce"
+    if marker not in text:
+        sys.exit(f"{results_path} has no '{marker}' section to insert before")
+    with open(results_path, "w") as f:
+        f.write(text.replace(marker, section + marker, 1))
 
 
 def record(summary_path, record_path=RECORD, results_path=RESULTS):
@@ -154,6 +184,9 @@ def main(argv):
             sys.exit(NEEDS_HUMAN)
     elif len(argv) == 3 and argv[1] == "record":
         record(argv[2])
+    elif len(argv) == 4 and argv[1] == "void":
+        void(argv[2], argv[3])
+        print(f"{argv[2]} recorded as void in v2_scored.json and RESULTS.md; commit both in a pull request.")
     else:
         sys.exit(__doc__)
 

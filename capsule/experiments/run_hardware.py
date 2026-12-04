@@ -55,6 +55,9 @@ GAP_PARTS = {1: [0, 300], 2: [20, 100]}
 MIN_SHOTS = 50_000            # smallest reduced run the plan allows, per arm (per gap)
 COST_SHOTS = 2_000            # per arm in the cost check
 SAFETY = 1.5                  # projections are multiplied by this
+# The exact library versions this script was checked against (requirements-ibm.txt). A real run refuses any
+# other version: IBM's API changes between releases, and an unchecked change could break a safeguard.
+PINNED = {"qiskit-ibm-runtime": "0.52.1", "qiskit": "2.6.2", "qiskit-aer": "0.18.4"}
 SEED = 7
 
 
@@ -64,8 +67,25 @@ def plan_hash():
         return hashlib.sha256(f.read()).hexdigest()
 
 
+def check_versions():
+    """Refuse a real run unless the installed Qiskit packages are exactly the pinned ones."""
+    from importlib import metadata
+    wrong = []
+    for pkg, want in PINNED.items():
+        try:
+            have = metadata.version(pkg)
+        except metadata.PackageNotFoundError:
+            have = "not installed"
+        if have != want:
+            wrong.append(f"{pkg} {have} (needs {want})")
+    if wrong:
+        sys.exit("STOP: these packages are not the versions this script was checked against:\n  " + "\n  ".join(wrong) +
+                 "\nInstall them with:  pip install -r requirements-ibm.txt\nNothing was sent.")
+
+
 def connect(instance=None):
     """Return (service, info). Refuse anything that is not an explicit Open Plan instance."""
+    check_versions()
     from qiskit_ibm_runtime import QiskitRuntimeService
     if not QiskitRuntimeService.saved_accounts():
         sys.exit("No saved IBM account. Run once in Python:\n  from qiskit_ibm_runtime import QiskitRuntimeService\n"
@@ -88,18 +108,26 @@ def connect(instance=None):
 
 
 def usage(service, when=""):
-    """(remaining, consumed) seconds in the current 28-day window, as IBM reports them."""
+    """(remaining, consumed) seconds in the current 28-day window, as IBM reports them.
+
+    IBM now counts usage in resource units (1 RU = 1 minute of QPU time for standard workloads) and says
+    the older seconds fields may go stale or disappear. Both are read; where both are present, the more
+    cautious value is used (the larger consumption, the smaller remainder). With neither, 0 s are left."""
     u = service.usage()
-    consumed = u.get("usage_consumed_seconds")
-    if consumed is None and u.get("usage_consumed_ru") is not None:
-        consumed = float(u["usage_consumed_ru"]) * 60                 # 1 RU = 1 minute of QPU time
-    if "usage_remaining_seconds" in u:
-        rem = float(u["usage_remaining_seconds"])
-    elif "usage_remaining_ru" in u:
-        rem = float(u["usage_remaining_ru"]) * 60
+
+    def num(key, scale=1.0):
+        v = u.get(key)
+        return None if v is None else float(v) * scale
+
+    used = [x for x in (num("usage_consumed_ru", 60), num("usage_consumed_seconds")) if x is not None]
+    left = [x for x in (num("usage_remaining_ru", 60), num("usage_remaining_seconds")) if x is not None]
+    consumed = max(used) if used else float("nan")
+    if left:
+        rem = min(left)
+    elif used:
+        rem = FREE_SECONDS - consumed
     else:
-        rem = FREE_SECONDS - float(consumed if consumed is not None else FREE_SECONDS)
-    consumed = float(consumed) if consumed is not None else float("nan")
+        rem = 0.0
     print(f"IBM reports{when}: {consumed:.0f} s used in this 28-day window, {rem:.0f} s of free chip time left")
     return rem, consumed
 

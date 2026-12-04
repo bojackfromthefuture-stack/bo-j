@@ -5,6 +5,7 @@ for _m in ("qiskit", "qiskit_aer", "qiskit_ibm_runtime"):   # the capsule experi
     pytest.importorskip(_m)
 REAL_RUNTIME = sys.modules["qiskit_ibm_runtime"]
 import run_hardware as RH  # noqa: E402
+REAL_CHECK_VERSIONS = RH.check_versions
 
 
 class FakeQRS:
@@ -33,6 +34,7 @@ def fake_runtime(monkeypatch):
     mod = types.ModuleType("qiskit_ibm_runtime")
     mod.QiskitRuntimeService = FakeQRS
     monkeypatch.setitem(sys.modules, "qiskit_ibm_runtime", mod)
+    monkeypatch.setattr(RH, "check_versions", lambda: None)      # tested separately below
     FakeQRS.accounts, FakeQRS.account_instance, FakeQRS.instance_list = {"default": {}}, None, []
     FakeQRS.constructed_with = []
 
@@ -197,3 +199,43 @@ def test_retrieve_rebuilds_the_record(tmp_path, monkeypatch):
     assert sum(sum(p["counts"].values()) for p in rec["pubs"]) == 40_000
     assert [p["arm"] for p in rec["pubs"]] == ["A", "B", "A", "B"]
     assert any(json.loads(l)["status"] == "done" for l in (tmp_path / "ledger.jsonl").read_text().splitlines())
+
+
+class _Usage:
+    def __init__(self, d):
+        self.d = d
+
+    def usage(self):
+        return self.d
+
+
+@pytest.mark.parametrize("fields, rem, used", [
+    ({"usage_consumed_seconds": 30, "usage_remaining_seconds": 570}, 570, 30),
+    ({"usage_consumed_ru": 0.5, "usage_remaining_ru": 9.5}, 570, 30),                     # RU only (1 RU = 60 s)
+    ({"usage_consumed_seconds": 30, "usage_remaining_seconds": 570,                       # stale seconds, newer RU:
+      "usage_consumed_ru": 2.0, "usage_remaining_ru": 8.0}, 480, 120),                    # the cautious values win
+    ({"usage_consumed_seconds": 200}, 400, 200),                                          # no remainder reported
+    ({}, 0, None),                                                                        # nothing reported: 0 s left
+])
+def test_usage_is_cautious(fields, rem, used):
+    r, c = RH.usage(_Usage(fields))
+    assert r == pytest.approx(rem)
+    assert (c != c) if used is None else c == pytest.approx(used)
+
+
+def test_versions_must_match_the_pins(monkeypatch):
+    from importlib import metadata
+    have = dict(RH.PINNED)
+    monkeypatch.setattr(metadata, "version", lambda pkg: have[pkg])
+    REAL_CHECK_VERSIONS()                                    # exact pins: passes
+    have["qiskit-ibm-runtime"] = "0.53.0"
+    with pytest.raises(SystemExit, match="Nothing was sent"):
+        REAL_CHECK_VERSIONS()                                # any other version stops a real run
+
+
+def test_connect_checks_versions_first(monkeypatch):
+    called = []
+    monkeypatch.setattr(RH, "check_versions", lambda: called.append(1) or sys.exit("STOP: versions"))
+    with pytest.raises(SystemExit, match="versions"):
+        RH.connect("crn:open")
+    assert called == [1]
