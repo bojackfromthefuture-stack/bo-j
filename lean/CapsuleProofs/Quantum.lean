@@ -47,6 +47,7 @@ noncomputable def actA (K : Matrix α α ℂ) (ρ : Matrix (α × β) (α × β)
 
 /-- **No-signalling.** An operation on A alone, with Kraus operators `K i` satisfying
 `∑ᵢ (K i)† (K i) = 1`, does not change B's reduced state. -/
+omit [Fintype β] in
 theorem no_signalling [DecidableEq α] (K : ι → Matrix α α ℂ) (hK : ∑ i, (K i)ᴴ * K i = 1)
     (ρ : Matrix (α × β) (α × β) ℂ) :
     ptraceA (∑ i, actA (K i) ρ) = ptraceA ρ := by
@@ -100,7 +101,7 @@ noncomputable def copyState : Matrix (Fin 2 × Fin 2) (Fin 2 × Fin 2) ℂ :=
 theorem measure_bell : ∑ a, actA (proj a) bell = copyState := by
   ext ⟨a, b⟩ ⟨a', b'⟩
   fin_cases a <;> fin_cases b <;> fin_cases a' <;> fin_cases b' <;>
-    simp [actA, proj, bell, copyState, Matrix.sum_apply, Fin.sum_univ_two] <;> norm_num
+    simp [actA, proj, bell, copyState, Matrix.sum_apply, Fin.sum_univ_two]
 
 /-- B's reduced state of the Bell pair is I/2. -/
 theorem bell_B : ptraceA bell = fun b b' => if b = b' then (1 / 2 : ℂ) else 0 := by
@@ -110,7 +111,7 @@ theorem bell_B : ptraceA bell = fun b b' => if b = b' then (1 / 2 : ℂ) else 0 
 /-- B's reduced state after A is measured is still I/2 (no-signalling, in this example). -/
 theorem copy_B : ptraceA copyState = fun b b' => if b = b' then (1 / 2 : ℂ) else 0 := by
   ext b b'
-  fin_cases b <;> fin_cases b' <;> simp [ptraceA, copyState, Fin.sum_univ_two]
+  fin_cases b <;> fin_cases b' <;> simp [ptraceA, copyState]
 
 end Bell
 
@@ -130,7 +131,7 @@ noncomputable def lloydC : Matrix (Fin 2) (Fin 2) ℂ :=
 /-- Lloyd's operator C = Tr_loop(gate) is diag(2, 0). -/
 theorem lloyd_operator : ptraceB gunGate = lloydC := by
   ext a a'
-  fin_cases a <;> fin_cases a' <;> simp [ptraceB, gunGate, lloydC, Fin.sum_univ_two]
+  fin_cases a <;> fin_cases a' <;> simp [ptraceB, gunGate, lloydC]
 
 /-- Lloyd's rule sends any gun state ρ to C ρ C† = 4 ρ₀₀ |0⟩⟨0|: after normalising, the gun
 never fires. -/
@@ -140,8 +141,8 @@ theorem lloyd_output (ρ : Matrix (Fin 2) (Fin 2) ℂ) :
   rw [lloyd_operator]
   ext a a'
   fin_cases a <;> fin_cases a' <;>
-    simp [Matrix.mul_apply, Matrix.conjTranspose_apply, Fin.sum_univ_two, lloydC, map_ofNat] <;>
-    ring
+    simp [Matrix.mul_apply, Matrix.conjTranspose_apply, Fin.sum_univ_two, lloydC, map_ofNat]
+  ring
 
 /-- A gun certain to fire (ρ = |1⟩⟨1|) gets output 0 under Lloyd's rule: that history is
 excluded, and there is nothing to normalise. -/
