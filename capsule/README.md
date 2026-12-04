@@ -153,7 +153,7 @@ which is not in this repository.
 | `review_checks.py` | Independent checks: classical-copy equivalence, T1 memory error, exact binomial counts, Deutsch fixed point |
 
 ```sh
-pip install numpy scipy -r experiments/requirements-ibm.txt
+pip install -r experiments/requirements-ibm.txt
 ```
 
 Tested with Python 3.13, qiskit 2.6.2, qiskit-aer 0.18.4, qiskit-ibm-runtime 0.52.1, numpy 2.5.3 and scipy 1.18.1. A real
@@ -168,10 +168,14 @@ IBM hardware and how they are analysed, before any hardware data exist. It repla
 [HARDWARE_PLAN_v1.txt](HARDWARE_PLAN_v1.txt) (SHA-256 `9f35f25c33b7cdcbb3120b2ebe878578e55efffecbc171f7e2a6fd19b2be14dd`), all on 2 Dec 2026 and all before any hardware run;
 section 9 of v2 and of v3 lists what changed. [HARDWARE_PLAN_v3_A.txt](HARDWARE_PLAN_v3_A.txt)
 (SHA-256 `2ef3a5ff05a3718eb68c89b028acd80e8e0e7f4eb5f7d086d3b87d71cbd2dae9`), added on 3 Dec after review, clarifies three points of v3 without changing it.
-[HARDWARE_PLAN_v3_B.txt](HARDWARE_PLAN_v3_B.txt) (SHA-256 `050c72893f0c65fa88d0617641f1df5d3004606273edad9cf8a24d5ffb33bbc5`), added on
-4 Dec after a second audit and still before any hardware run, makes the two arms' timing identical (all measurements end
-before the flag step), says that a test which returns no data is sent again in the next window while a completed test
-is never repeated, and records how usage in resource units is read.
+[HARDWARE_PLAN_v3_B.txt](HARDWARE_PLAN_v3_B.txt) (SHA-256 `65f19d4ae084c263e1387f6bbbb3886e017ca9455d006b6f4180572449f434cc`), added on
+4 Dec after a second audit and its re-review, still before any hardware run, makes the two arms' timing identical (all
+measurements end before the flag step, checked before sending), says how interrupted jobs, partial data and jobs with
+no data are handled (a test is never resent while an earlier job's outcome is unknown; returned data are saved and
+analysed as they are; a job with no data is retried in the next window), and records how usage in resource units is
+read. The runner enforces each of these from its ledger. (An earlier draft of this addendum, SHA-256 `050c7289…`, was revised in the
+same pull request after the re-review found that the runner did not yet enforce point 2; neither version was merged or
+used before the revision.)
 
 The tests are spread over three 28-day windows, one test per window:
 
@@ -197,7 +201,9 @@ IBM now counts usage in resource units (1 RU = 1 minute of QPU time for standard
 older seconds fields; the runner reads both and uses the more cautious figure, and with neither it assumes 0 s are left.
 Every job also carries `max_execution_time`, so IBM itself stops it at its cap (15 s for a cost check). If the runner
 is interrupted while a test job is waiting, the job still runs on IBM: `python run_hardware.py retrieve JOB_ID` fetches
-its result later without sending anything, and the data count as that window's test.
+its result later without sending anything, and the data count as that window's test. Until that job is resolved, the
+same test is not sent again. If a send never received a job ID, check IBM's Workloads page: `link ATTEMPT JOB_ID` then
+`retrieve` if a job is there, or `nodata ATTEMPT` if there is none (the runner prints the attempt id).
 
 One-time setup, before window 1:
 1. On IBM Quantum Platform, open the **Instances** page and make sure your account has **only one instance, on the Open

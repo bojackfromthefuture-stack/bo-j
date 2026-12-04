@@ -112,6 +112,13 @@ p = {pooled['p']:.3g}.
 
 
 REPO = "bojackfromthefuture-stack/bo-j"
+# lines header_inbox.py prints only once a batch has a result
+RESULT_MARKERS = ("=== all v2 days scored so far", "for v2_scored.json:", "[both] headers N =", "headers N =")
+
+
+def log_shows_result(text):
+    """True if a scoring log contains any line the scorer prints only once a batch has a result."""
+    return any(m in text for m in RESULT_MARKERS)
 
 
 def prior_result(name, repo=REPO):
@@ -131,9 +138,13 @@ def prior_result(name, repo=REPO):
     if get(f"{api}/contents/capsule/data/v2/result_{name}.json?ref=results/{name}") is not None:
         return (f"a result for {name} is on branch results/{name} (data/v2/result_{name}.json): it stands. Record it "
                 f"with 'v2_batch.py record' if it is not recorded yet, and merge that branch's pull request.")
-    if get(f"{api}/contents/capsule/logs/v2_{name}_console.txt?ref=results/{name}") is not None:
-        return (f"branch results/{name} holds the output of a scoring attempt (logs/v2_{name}_console.txt). A person "
-                f"must read it: if it shows a result, that result stands and is recorded; it is never voided here.")
+    log = get(f"{api}/contents/capsule/logs/v2_{name}_console.txt?ref=results/{name}")
+    if log is not None:
+        import base64
+        text = base64.b64decode(log.get("content", "")).decode("utf-8", "replace") if log.get("content") else None
+        if text is None or log_shows_result(text):
+            return (f"branch results/{name} holds a scoring log (logs/v2_{name}_console.txt) that shows a result, or "
+                    f"could not be read: that result stands and is recorded; it is never voided.")
     page = 1
     while True:
         issues = get(f"{api}/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100&page={page}") or []

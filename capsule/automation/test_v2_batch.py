@@ -173,3 +173,11 @@ def test_a_batch_with_a_result_cannot_be_voided(tmp_path):
     with pytest.raises(SystemExit, match="nothing was voided"):
         vb.void("F1", "run failed after the claim", record_path=str(rec), results_path=str(results), checker=down)
     assert json.loads(rec.read_text())["batches"] == []
+
+
+def test_log_shows_result():
+    crash = "=== F1: 2026-12-03 to 2027-02-28 (forward batch 1, SCHEDULE_v2.txt)\nTraceback (most recent call last):\n  json.decoder.JSONDecodeError: Expecting value\n"
+    assert not vb.log_shows_result(crash) and not vb.log_shows_result("")
+    assert not vb.log_shows_result("Traceback (most recent call last):\nJSONDecodeError: Expecting value\n")
+    assert vb.log_shows_result("[NIST-beacon-2.0] headers N = 88: full matches K = 0")
+    assert vb.log_shows_result("=== all v2 days scored so far (run 4 and F1): N = 3,086, K = 0")

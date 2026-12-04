@@ -170,7 +170,7 @@ def test_retrieve_refuses_unknown_or_finished_jobs(tmp_path, monkeypatch):
     (tmp_path / "ledger.jsonl").write_text(
         json.dumps({"kind": "null", "status": "sent", "job_id": "job-x", "meta": {}, "utc": "2026-12-03T00:00:00+00:00"}) + "\n" +
         json.dumps({"kind": "null", "status": "done", "job_id": "job-x", "utc": "2026-12-03T00:10:00+00:00"}) + "\n")
-    with pytest.raises(SystemExit, match="already recorded"):
+    with pytest.raises(SystemExit, match="already resolved"):
         RH.mode_retrieve(args)
 
 
@@ -185,6 +185,7 @@ def test_retrieve_rebuilds_the_record(tmp_path, monkeypatch):
     (ca, cb), q = RH.compile_same_layout(backend, [N.build("A"), N.build("B")])
     pubs, _ = RH.interleaved_pubs(ca, cb, 20_000)
     local_job = RH.sampler_for(backend, 60).run(pubs)                 # local simulator job, stands in for IBM's
+    local_job.result()                                                 # finished, as IBM's would be at retrieve time
     meta = dict(per_arm=20_000, qubits=q, cost_job_id="c", instance={"plan": "Open"}, cap=60, projected=50,
                 backend="fake_torino", two_qubit_gates={"A": 2, "B": 2})
     (tmp_path / "ledger.jsonl").write_text(json.dumps({"kind": "null", "status": "sent", "job_id": "job-y", "meta": meta,
@@ -263,6 +264,20 @@ def test_job_seconds_reads_ru_cautiously(ru, seconds, expected):
     assert (v != v) if expected is None else v == pytest.approx(expected)
 
 
+def test_job_seconds_waits_for_ru_when_seconds_come_first(monkeypatch):
+    monkeypatch.setattr(RH.time, "sleep", lambda s: None)
+    class Late(_Job):
+        polls = 0
+        def usage(self, resource_units=False):
+            Late.polls += 1
+            return 0.05 if resource_units and Late.polls >= 3 else 0      # RU final only on the third poll
+    assert RH.job_seconds(Late(None, 2.0), wait=True) == pytest.approx(3.0)
+    class Never(_Job):
+        def usage(self, resource_units=False):
+            return 0
+    assert RH.job_seconds(Never(None, 2.0), wait=True) == pytest.approx(2.0)   # only seconds ever: used
+
+
 def test_completed_tests_are_never_repeated_and_failed_null_is_retried(tmp_path, monkeypatch):
     import json
     from datetime import datetime, timedelta, timezone
@@ -306,3 +321,95 @@ def test_unknown_instance_message_asks_for_the_crn():
     FakeQRS.instance_list = [{"crn": "crn:v1:other", "name": "open-1", "plan": "Open", "pricing_type": "free"}]
     with pytest.raises(SystemExit, match="CRN"):
         RH.connect("open-1")
+
+
+def _ledger(tmp_path, monkeypatch, *entries):
+    import json
+    from datetime import datetime, timedelta, timezone
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    old = (datetime.now(timezone.utc) - timedelta(days=40)).isoformat()
+    (tmp_path / "ledger.jsonl").write_text("".join(json.dumps(dict(e, utc=old)) + "\n" for e in entries))
+    return types.SimpleNamespace(fake=False)
+
+
+@pytest.mark.parametrize("last, msg", [
+    ({"status": "sent", "job_id": "J1"}, "retrieve J1"),                  # Ctrl-C or a lost connection
+    ({"status": "failed", "job_id": "J1"}, "retrieve J1"),                # an error on this side: outcome unknown
+    ({"status": "sending"}, "nodata"),                                    # no job ID ever received
+])
+def test_unresolved_send_blocks_a_resend(tmp_path, monkeypatch, last, msg):
+    args = _ledger(tmp_path, monkeypatch, {"kind": "null", "part": None, "attempt": "a1", "status": "sending"},
+                   dict(last, kind="null", part=None, attempt="a1"))
+    with pytest.raises(SystemExit, match=msg):
+        RH.window_check(args, 0.0, "null")
+
+
+def test_nodata_allows_a_resend_and_done_never(tmp_path, monkeypatch):
+    args = _ledger(tmp_path, monkeypatch, {"kind": "null", "part": None, "attempt": "a1", "status": "sending"},
+                   {"kind": "null", "part": None, "attempt": "a1", "status": "nodata"})
+    RH.window_check(args, 0.0, "null")                                      # retried in a later window
+    args = _ledger(tmp_path, monkeypatch, {"kind": "null", "part": None, "attempt": "a1", "status": "done"})
+    with pytest.raises(SystemExit, match="never repeated"):
+        RH.window_check(args, 0.0, "null")
+
+
+class _ResJob:
+    def __init__(self, results, status="DONE", raise_exc=None):
+        self.results, self.state, self.exc = results, status, raise_exc
+    def job_id(self): return "J9"
+    def result(self):
+        if self.exc:
+            raise self.exc
+        return self.results
+    def status(self): return self.state
+
+
+def _meta():
+    return dict(per_arm=20_000, qubits=[0], cost_job_id="c", instance={"plan": "Open"}, cap=60, projected=50,
+                backend="fake_x", two_qubit_gates={"A": 2, "B": 2})
+
+
+def test_partial_data_are_saved_before_done_and_analysed(tmp_path, monkeypatch):
+    import json
+    args = _ledger(tmp_path, monkeypatch)
+    monkeypatch.setattr(RH, "job_seconds", lambda job, wait=True: 5.0)
+    monkeypatch.setattr(RH, "counts_from", lambda r, c: {"0 00 00 0 0": r})   # stand-in counts
+    analysed = []
+    monkeypatch.setattr(RH, "analyse_null", lambda rec: analysed.append(rec["pubs_returned"]))
+    rec = RH.finish(args, _ResJob([5000, 5000, 5000]), "null", None, _meta(), attempt="a1")   # 3 of 4 pubs
+    assert (rec["pubs_planned"], rec["pubs_returned"]) == (4, 3) and analysed == [3]
+    lines = [json.loads(l) for l in (tmp_path / "ledger.jsonl").read_text().splitlines()]
+    assert lines[-1]["status"] == "done" and lines[-1]["file"].startswith("null_")
+    assert list(tmp_path.glob("null_*.json"))                               # saved before "done" was written
+
+
+def test_analysis_crash_keeps_the_data(tmp_path, monkeypatch):
+    args = _ledger(tmp_path, monkeypatch)
+    monkeypatch.setattr(RH, "job_seconds", lambda job, wait=True: 5.0)
+    monkeypatch.setattr(RH, "counts_from", lambda r, c: {"0 00 00 0 0": r})
+    monkeypatch.setattr(RH, "analyse_null", lambda rec: 1 / 0)
+    RH.finish(args, _ResJob([1, 2, 3, 4]), "null", None, _meta(), attempt="a1")
+    assert list(tmp_path.glob("null_*.json"))
+
+
+@pytest.mark.parametrize("job, status", [
+    (_ResJob(None), "nodata"),                                              # IBM returned nothing
+    (_ResJob([]), "nodata"),
+    (_ResJob(None, status="CANCELLED", raise_exc=RuntimeError("cancelled at cap")), "nodata"),
+    (_ResJob(None, status="RUNNING", raise_exc=ConnectionError("reset")), "failed"),   # outcome unknown
+])
+def test_no_data_or_unknown_outcome(tmp_path, monkeypatch, job, status):
+    import json
+    args = _ledger(tmp_path, monkeypatch)
+    with pytest.raises(SystemExit):
+        RH.finish(args, job, "null", None, _meta(), attempt="a1")
+    last = json.loads((tmp_path / "ledger.jsonl").read_text().splitlines()[-1])
+    assert last["status"] == status
+
+
+def test_order_check():
+    from qiskit import QuantumCircuit
+    a = QuantumCircuit(2, 2); a.h(0); a.x(1); a.measure([0, 1], [0, 1])
+    b = QuantumCircuit(2, 2); b.x(1); b.h(0); b.measure([0, 1], [0, 1])
+    c = QuantumCircuit(2, 2); c.h(0); c.x(1); c.measure([0, 1], [0, 1])
+    assert not RH.same_order(a, b) and RH.same_order(a, c)
