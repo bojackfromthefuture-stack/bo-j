@@ -183,7 +183,8 @@ conjectures that entangled systems are joined by Einstein–Rosen bridges
 ([Maldacena & Susskind 2013](https://arxiv.org/abs/1306.0533)). The tests here do not test ER = EPR: they test one
 specific post-selection hypothesis. The 10-qubit circuit is not a wormhole experiment either. Unlike the 2022
 traversable-wormhole experiment on Google's Sycamore processor ([Jafferis et al.](https://doi.org/10.1038/s41586-022-05424-3)),
-whose interpretation was disputed ([Kobrin, Schuster & Yao](https://arxiv.org/abs/2302.07897)), it couples nothing
+whose interpretation was disputed ([Kobrin, Schuster & Yao](https://arxiv.org/abs/2302.07897); the authors replied in
+[arXiv:2303.15423](https://arxiv.org/abs/2303.15423)), it couples nothing
 between the two halves and sends no message. Its results are to be described as a spectral form factor (return
 probability), never as scrambling, teleportation or a wormhole. This rule was set on 30 Nov 2026 and corrected the
 same day after review, before any hardware data existed.
