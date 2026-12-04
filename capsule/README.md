@@ -168,14 +168,13 @@ IBM hardware and how they are analysed, before any hardware data exist. It repla
 [HARDWARE_PLAN_v1.txt](HARDWARE_PLAN_v1.txt) (SHA-256 `9f35f25c33b7cdcbb3120b2ebe878578e55efffecbc171f7e2a6fd19b2be14dd`), all on 2 Dec 2026 and all before any hardware run;
 section 9 of v2 and of v3 lists what changed. [HARDWARE_PLAN_v3_A.txt](HARDWARE_PLAN_v3_A.txt)
 (SHA-256 `2ef3a5ff05a3718eb68c89b028acd80e8e0e7f4eb5f7d086d3b87d71cbd2dae9`), added on 3 Dec after review, clarifies three points of v3 without changing it.
-[HARDWARE_PLAN_v3_B.txt](HARDWARE_PLAN_v3_B.txt) (SHA-256 `65f19d4ae084c263e1387f6bbbb3886e017ca9455d006b6f4180572449f434cc`), added on
+[HARDWARE_PLAN_v3_B.txt](HARDWARE_PLAN_v3_B.txt) (SHA-256 `6c1ced13b44f0131867dfb4f852040d15ad38757f860ecbe1d37780eafae2dd0`), added on
 4 Dec after a second audit and its re-review, still before any hardware run, makes the two arms' timing identical (all
 measurements end before the flag step, checked before sending), says how interrupted jobs, partial data and jobs with
 no data are handled (a test is never resent while an earlier job's outcome is unknown; returned data are saved and
 analysed as they are; a job with no data is retried in the next window), and records how usage in resource units is
-read. The runner enforces each of these from its ledger. (An earlier draft of this addendum, SHA-256 `050c7289…`, was revised in the
-same pull request after the re-review found that the runner did not yet enforce point 2; neither version was merged or
-used before the revision.)
+read. The runner enforces each of these from its ledger. (Two earlier drafts of this addendum, SHA-256 `050c7289…` and `65f19d4a…`, were revised in
+the same pull request after re-reviews found rules the runner did not yet enforce; no draft was merged or used.)
 
 The tests are spread over three 28-day windows, one test per window:
 
@@ -203,7 +202,10 @@ Every job also carries `max_execution_time`, so IBM itself stops it at its cap (
 is interrupted while a test job is waiting, the job still runs on IBM: `python run_hardware.py retrieve JOB_ID` fetches
 its result later without sending anything, and the data count as that window's test. Until that job is resolved, the
 same test is not sent again. If a send never received a job ID, check IBM's Workloads page: `link ATTEMPT JOB_ID` then
-`retrieve` if a job is there, or `nodata ATTEMPT` if there is none (the runner prints the attempt id).
+`retrieve` if a job is there (`unlink ATTEMPT` undoes a wrong link), or `nodata ATTEMPT` if there is none (the runner
+prints the attempt id). Raw results are always saved as returned (`raw_*.pkl`); a job whose results this runner cannot
+read is never counted as completed, and the cost check reads its own results first so that such a problem shows up
+before window 1.
 
 One-time setup, before window 1:
 1. On IBM Quantum Platform, open the **Instances** page and make sure your account has **only one instance, on the Open

@@ -211,8 +211,8 @@ def stop(args, msg):
 def window_check(args, consumed, kind, part=None):
     """Plan section 2: at most one test per 28-day window, in the order null, short-gap 1, short-gap 2."""
     now = datetime.now(timezone.utc)
-    recent = [e for e in ledger(args) if e.get("kind") in ("null", "shortgap")
-              and now - datetime.fromisoformat(e["utc"]) < WINDOW]
+    recent = [e for e in ledger(args) if e.get("kind") in ("null", "shortgap") and e.get("status") == "sending"
+              and now - datetime.fromisoformat(e["utc"]) < WINDOW]     # the window runs from each send (addendum A)
     if recent:
         last = max(datetime.fromisoformat(e["utc"]) for e in recent)
         stop(args, f"STOP: a test was already sent on {last:%Y-%m-%d %H:%M} UTC. Plan section 2 allows one test per\n"
@@ -224,6 +224,10 @@ def window_check(args, consumed, kind, part=None):
     for att, last in attempts(args, kind, part).items():
         if last["status"] in ("done", "nodata"):
             continue
+        if last["status"] == "unreadable":
+            stop(args, f"STOP: IBM returned results for an earlier {kind} job ({last['job_id']}) that this runner could\n"
+                       f"not read. The test is not sent again. Once the reading is fixed, run:\n"
+                       f"  python run_hardware.py retrieve {last['job_id']}   (addendum B, point 2)")
         if last.get("job_id"):
             stop(args, f"STOP: an earlier {kind} job ({last['job_id']}) was sent and its outcome is not known. It may\n"
                        f"still complete on IBM, so this test is not sent again until it is resolved. Run:\n"
@@ -297,15 +301,14 @@ def counts_from(pub_result, circuit):
 
 
 def job_seconds(job, wait=True):
-    """Chip time IBM reports for a finished job, in seconds; polls briefly because the figures can appear late.
+    """Chip time IBM reports for a finished job, in seconds; polls because the figures can appear late.
 
     IBM now reports usage in resource units (1 RU = 60 s of QPU time for standard workloads) and says the
-    older seconds fields may go away. The runner waits for the RU figure; when it appears, it returns the
-    larger of it and the seconds figure, because a larger cost per shot only ever means fewer shots. If only
-    the seconds figure ever appears, it is used; with neither, NaN, and the caller stops."""
-    seconds = None
-    for _ in range(7 if wait else 1):
-        ru = None
+    older seconds fields may go away. The runner polls for both figures, for up to about two minutes, and
+    returns the larger of those that appeared, because a larger cost per shot only ever means fewer shots.
+    With neither, NaN: the caller then stops."""
+    ru = seconds = None
+    for _ in range(13 if wait else 1):
         try:
             v = job.usage(resource_units=True)          # 0 until IBM's figure is final
             if v and float(v) > 0:
@@ -320,11 +323,12 @@ def job_seconds(job, wait=True):
                     break
         except Exception:
             pass
-        if ru is not None:
-            return max(ru, seconds) if seconds is not None else ru
+        if ru is not None and seconds is not None:
+            break
         if wait:
             time.sleep(10)
-    return seconds if seconds is not None else float("nan")
+    found = [x for x in (ru, seconds) if x is not None]
+    return max(found) if found else float("nan")
 
 
 def confirm(text, args):
@@ -334,6 +338,23 @@ def confirm(text, args):
         return
     if input("Type YES to send this job to IBM: ").strip() != "YES":
         sys.exit("Not sent.")
+
+
+def save_raw(name, job_id, result, args):
+    """Save the job's results exactly as the IBM library returned them (pickle; reload with the pinned
+    versions: pickle.load(open(path, "rb"))). Returns the path, or None if they could not be saved."""
+    import pickle
+    d = out_dir(args)
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, f"raw_{name}_{job_id}.pkl")
+    try:
+        with open(path, "wb") as f:
+            pickle.dump(result, f)
+    except Exception as e:
+        print(f"could not save the raw results ({e})")
+        return None
+    print(f"raw results saved: {path}")
+    return path
 
 
 def save(name, record, args):
@@ -413,7 +434,16 @@ def mode_cost(args):
         sys.exit(f"IBM did not accept the cost check ({e}). Nothing ran. Report this before changing any setting.")
     ledger_add(args, kind="cost", status="sent", job_id=job.job_id())
     print(f"job {job.job_id()} sent; waiting...")
-    job.result()
+    res = job.result()
+    save_raw("cost", job.job_id(), res, args)
+    try:                                   # the tests read their results the same way: find out now, cheaply
+        for i, arm in enumerate("AB"):
+            if not counts_from(res[i], NULL.build(arm)):
+                raise ValueError("no counts")
+    except Exception as e:
+        ledger_add(args, kind="cost", status="unreadable", job_id=job.job_id(), error=str(e)[:300])
+        sys.exit(f"STOP: the cost check's results came back in a form this runner cannot read ({e}).\n"
+                 f"No test will run until this is fixed (no cost was recorded). Report this before going on.")
     used = job_seconds(job, wait=not args.fake)
     measured = bool(np.isfinite(used) and used > 0)
     ledger_add(args, kind="cost", status="done", job_id=job.job_id(), chip_seconds=used if measured else None)
@@ -501,6 +531,8 @@ def finish(args, job, kind, part, meta, info=None, attempt=None):
                    ibm_status="returned no data")
         sys.exit("IBM returned no data for this job. It used this window; under addendum B the same test is sent\n"
                  "again in the next allowed window. Nothing more will be sent now.")
+    name = "null" if kind == "null" else f"shortgap_part{part}"
+    raw = save_raw(name, jid, res, args)
     used = job_seconds(job, wait=not args.fake)
     circuits = test_circuits(kind, part)
     order = pub_order(kind, part, meta["per_arm"])
@@ -522,12 +554,23 @@ def finish(args, job, kind, part, meta, info=None, attempt=None):
         except Exception as e:                       # keep going: the other pubs are still data
             entry["counts"], entry["error"] = {}, str(e)[:200]
         rec["pubs"].append(entry)
-    path = save("null" if kind == "null" else f"shortgap_part{part}", rec, args)
+    readable = sum(1 for p in rec["pubs"] if p["counts"])
+    rec["pubs_readable"], rec["raw_file"] = readable, (os.path.basename(raw) if raw else None)
+    path = save(name, rec, args)
+    if readable == 0:
+        ledger_add(args, kind=kind, part=part, attempt=attempt, status="unreadable", job_id=jid,
+                   raw_file=rec["raw_file"], error=next((p.get("error") for p in rec["pubs"] if p.get("error")), None))
+        sys.exit(f"IBM returned {n_returned} pub results, but this runner could not read any of them "
+                 f"({rec['pubs'][0].get('error')}).\n"
+                 f"The test is NOT recorded as completed and will not be sent again. The raw results are saved "
+                 f"({raw or 'saving failed'}),\nand IBM keeps them: once the reading is fixed, run:  "
+                 f"python run_hardware.py retrieve {jid}")
     ledger_add(args, kind=kind, part=part, attempt=attempt, status="done", job_id=jid, file=os.path.basename(path),
-               chip_seconds=used if np.isfinite(used) else None, pubs_returned=rec["pubs_returned"])
-    if rec["pubs_returned"] < rec["pubs_planned"]:
-        print(f"PARTIAL DATA: {rec['pubs_returned']} of {rec['pubs_planned']} pubs came back; analysed as they are "
-              f"(addendum B, point 2). The test counts as completed.")
+               raw_file=rec["raw_file"], chip_seconds=used if np.isfinite(used) else None,
+               pubs_returned=rec["pubs_returned"], pubs_readable=readable)
+    if readable < rec["pubs_planned"]:
+        print(f"PARTIAL DATA: {readable} of {rec['pubs_planned']} pubs came back readable ({rec['pubs_returned']} "
+              f"returned); analysed as they are (addendum B, point 2). The test counts as completed.")
     try:
         (analyse_null if kind == "null" else analyse_gap)(rec)
     except Exception as e:
@@ -597,7 +640,14 @@ def mode_retrieve(args):
     if any(e.get("status") in ("done", "nodata") for e in entries):
         sys.exit("This job is already resolved in the ledger; for its data use:  python run_hardware.py analyse FILE.json")
     service, info = connect(args.instance)
-    job = service.job(job_id)
+    try:
+        job = service.job(job_id)
+    except Exception as e:
+        hint = (f"\nIt was linked by hand; if the link was wrong:  python run_hardware.py unlink {sent.get('attempt')}"
+                if sent.get("linked_by_hand") else "")
+        sys.exit(f"STOP: IBM could not find job {job_id} ({e}). Nothing was changed.{hint}")
+    if sent.get("linked_by_hand"):
+        check_linked_job(job, sent)
     state = str(job.status())
     print(f"job {job_id}: IBM reports {state} (no new job is sent, nothing is used)")
     if not state.upper().endswith(("DONE", "CANCELLED", "ERROR")):
@@ -620,9 +670,42 @@ def mode_link(args):
     kind, part, last = _attempt(args, args.file)
     if last["status"] != "sending":
         sys.exit(f"STOP: attempt {args.file} is not a send without a job ID (its status is {last['status']}).")
+    if any(e.get("job_id") == args.job for e in ledger(args)):
+        sys.exit(f"STOP: job {args.job} is already in the ledger (it belongs to another send or to the cost check).\n"
+                 f"Nothing was changed.")
     ledger_add(args, kind=kind, part=part, attempt=args.file, status="sent", job_id=args.job, meta=last["meta"],
-               linked_by_hand=True)
+               linked_by_hand=True, attempt_utc=last["utc"])
     print(f"linked. Now run:  python run_hardware.py retrieve {args.job}")
+
+
+def check_linked_job(job, sent):
+    """A job linked by hand must be on the attempt's chip and created within an hour of the attempt."""
+    want = sent.get("meta", {}).get("backend")
+    try:
+        name = job.backend().name
+    except Exception:
+        name = None
+    try:
+        created = job.creation_date
+        created = created.astimezone(timezone.utc) if created.tzinfo else created.replace(tzinfo=timezone.utc)
+    except Exception:
+        created = None
+    att_utc = datetime.fromisoformat(sent["attempt_utc"]) if sent.get("attempt_utc") else None
+    if name != want or created is None or att_utc is None or abs((created - att_utc).total_seconds()) > 3600:
+        sys.exit(f"STOP: job {job.job_id()} does not match the attempt it was linked to (chip {name} vs {want}, created "
+                 f"{created} vs sent {att_utc}). Nothing was changed. If the link was wrong:\n"
+                 f"  python run_hardware.py unlink {sent.get('attempt')}")
+
+
+def mode_unlink(args):
+    """Undo a link made by hand (for example a mistyped job ID); the attempt goes back to 'no job ID'."""
+    if args.fake or not args.file:
+        sys.exit("Give the attempt id:  python run_hardware.py unlink ATTEMPT")
+    kind, part, last = _attempt(args, args.file)
+    if not (last["status"] == "sent" and last.get("linked_by_hand")):
+        sys.exit(f"STOP: attempt {args.file} has no link made by hand to undo (its status is {last['status']}).")
+    ledger_add(args, kind=kind, part=part, attempt=args.file, status="sending", meta=last["meta"], unlinked=last["job_id"])
+    print(f"unlinked {last['job_id']}. Check IBM's Workloads page again, then link the right job or record nodata.")
 
 
 def mode_nodata(args):
@@ -694,8 +777,9 @@ def mode_analyse(args):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("mode", choices=["check", "cost", "null", "shortgap", "retrieve", "link", "nodata", "analyse"])
-    ap.add_argument("file", nargs="?", help="JOB_ID for retrieve, ATTEMPT for link and nodata, FILE.json for analyse")
+    ap.add_argument("mode", choices=["check", "cost", "null", "shortgap", "retrieve", "link", "unlink", "nodata",
+                                     "analyse"])
+    ap.add_argument("file", nargs="?", help="JOB_ID for retrieve, ATTEMPT for link, unlink and nodata, FILE.json for analyse")
     ap.add_argument("job", nargs="?", help="JOB_ID for link")
     ap.add_argument("--part", type=int, help="short-gap part: 1 (gaps 0, 300 us) or 2 (gaps 20, 100 us)")
     ap.add_argument("--instance", help="Open Plan instance CRN (otherwise the saved account's instance)")
@@ -704,7 +788,7 @@ def main():
     ap.add_argument("--fake-consumed", type=float, default=0.0, help=argparse.SUPPRESS)
     a = ap.parse_args()
     {"check": mode_check, "cost": mode_cost, "null": mode_null, "shortgap": mode_gap,
-     "retrieve": mode_retrieve, "link": mode_link, "nodata": mode_nodata, "analyse": mode_analyse}[a.mode](a)
+     "retrieve": mode_retrieve, "link": mode_link, "unlink": mode_unlink, "nodata": mode_nodata, "analyse": mode_analyse}[a.mode](a)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 ENTANGLEMENT TIME CAPSULE - HARDWARE PLAN v3, ADDENDUM B: ARM TIMING, UNRESOLVED JOBS, USAGE UNITS
 
-Written 4 Dec 2026, after a second independent audit and its re-review, and before any circuit of this project
+Written 4 Dec 2026, after a second independent audit and its re-reviews, and before any circuit of this project
 has run on quantum hardware. It changes no number, schedule, threshold or analysis in HARDWARE_PLAN_v3.txt or
 addendum A. It makes one of v3's requirements hold on hardware, says what happens when a test job is
 interrupted or returns little or no data, and records how usage is read now that IBM counts it in resource
@@ -19,20 +19,26 @@ units. Every rule below is enforced by experiments/run_hardware.py, from its led
    a. Outcome unknown. If the runner stops before the job's result arrives (Ctrl-C, a lost connection, an
       error on this side), the job may still complete on IBM. That test is not sent again until the attempt
       is resolved with "run_hardware.py retrieve JOB_ID", which sends nothing. If a send never received a
-      job ID, a person checks IBM's Workloads page: a job found there is linked to the attempt ("link") and
-      retrieved; if there is none, the person records that nothing reached IBM ("nodata", typed
-      confirmation).
-   b. Data. If IBM returns results for some or all of the job's pubs, every returned pub is saved to disk
-      before the test is recorded as completed, then analysed as it is, with the numbers of planned and
-      returned pubs and the shots reported. The test counts as completed and is never sent again.
+      job ID, a person checks IBM's Workloads page: a job found there is linked to the attempt ("link"; a
+      job ID already in the ledger is refused, and retrieve stops unless the job is on the attempt's chip and
+      was created within an hour of the send; "unlink" undoes a wrong link) and retrieved; if there is none,
+      the person records that nothing reached IBM ("nodata", typed confirmation). The 28-day window runs
+      from each send, not from when an attempt is resolved.
+   b. Data. The job's results are first saved exactly as IBM's library returned them. If IBM returns results
+      for some or all of the job's pubs and at least one pub can be read, every returned pub is saved to disk
+      before the test is recorded as completed, then analysed as it is, with the numbers of planned, returned
+      and readable pubs and the shots reported. The test counts as completed and is never sent again. If no
+      returned pub can be read, the test is not recorded as completed and is not sent again; once the reading
+      is fixed, the same job is retrieved. The cost check reads its own results the same way, so a result
+      format this runner cannot read stops the plan before window 1.
    c. No data. If IBM reports the job cancelled (for example at its time cap) or failed with no result, or
       returns no pub results, the attempt is recorded as having no data, and the same test is sent again in
       the next allowed window; the tests after it move back by one window each.
 
-3. Usage units. IBM now reports usage in resource units (1 RU = 1 minute of QPU time for standard
-   workloads) and may stop reporting the older seconds fields. The runner reads both. For the time left in
-   the window it uses the more cautious figure (larger use, smaller remainder) and assumes none is left if
-   neither is reported. For a finished job's cost it waits for the RU figure and uses the larger of the two
-   (which can only lower the number of shots); if only the seconds figure ever appears it uses that, and with
-   neither it stops. A real run also refuses any version of the Qiskit packages other than the ones it was
-   checked against (experiments/requirements-ibm.txt).
+3. Usage units. IBM now reports usage in resource units (1 RU = 1 minute of QPU time for standard workloads)
+   and may stop reporting the older seconds fields. The runner reads both. For the time left in the window it
+   uses the more cautious figure (larger use, smaller remainder) and assumes none is left if neither is
+   reported. For a finished job's cost it polls for both figures for up to about two minutes and uses the
+   larger of those that appeared (which can only lower the number of shots); with neither it stops. A real run
+   also refuses any version of the Qiskit packages other than the ones it was checked against
+   (experiments/requirements-ibm.txt).
