@@ -461,7 +461,7 @@ def test_link_refuses_known_ids_and_unlink_undoes(tmp_path, monkeypatch):
         RH.mode_link(types.SimpleNamespace(fake=False, file="a1", job="COST1"))
     RH.mode_link(types.SimpleNamespace(fake=False, file="a1", job="J5"))
     RH.mode_unlink(types.SimpleNamespace(fake=False, file="a1"))
-    assert json.loads((tmp_path / "ledger.jsonl").read_text().splitlines()[-1])["status"] == "sending"
+    assert json.loads((tmp_path / "ledger.jsonl").read_text().splitlines()[-1])["status"] == "unlinked"
 
 
 def test_linked_job_must_match_the_attempt(tmp_path, monkeypatch):
@@ -488,3 +488,31 @@ def test_job_seconds_waits_for_both(monkeypatch):
             RuFirst.polls += 1
             return {"usage": {"quantum_seconds": 2.0} if RuFirst.polls >= 2 else {}}   # seconds on poll 2
     assert RH.job_seconds(RuFirst(None, None), wait=True) == pytest.approx(2.0)
+
+
+def test_unlink_keeps_the_original_send(tmp_path, monkeypatch):
+    import json
+    from datetime import datetime, timedelta, timezone
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    args = types.SimpleNamespace(fake=False)
+    sent_at = datetime.now(timezone.utc) - timedelta(days=30)
+    (tmp_path / "ledger.jsonl").write_text(json.dumps({"kind": "null", "part": None, "attempt": "a1", "status": "sending",
+                                                       "meta": _meta(), "utc": sent_at.isoformat()}) + "\n")
+    RH.mode_link(types.SimpleNamespace(fake=False, file="a1", job="JW"))          # wrong job, a day later
+    RH.mode_unlink(types.SimpleNamespace(fake=False, file="a1"))
+    # 1. no new send: the window is still that of the original send (30 days ago), so only the attempt blocks
+    with pytest.raises(SystemExit, match=sent_at.isoformat()[:16]):              # 3. the message shows the real send
+        RH.window_check(args, 0.0, "null")
+    # 2. the right job links with the original send time as its reference
+    RH.mode_link(types.SimpleNamespace(fake=False, file="a1", job="JR"))
+    last = json.loads((tmp_path / "ledger.jsonl").read_text().splitlines()[-1])
+    assert last["attempt_utc"] == sent_at.isoformat() and last["job_id"] == "JR"
+    # B. the unlinked ID can neither be retrieved nor linked again
+    monkeypatch.setattr(RH, "connect", lambda instance=None: (_ for _ in ()).throw(AssertionError("must not connect")))
+    with pytest.raises(SystemExit, match="unlinked"):
+        RH.mode_retrieve(types.SimpleNamespace(fake=False, file="JW", instance=None))
+    RH.mode_unlink(types.SimpleNamespace(fake=False, file="a1"))
+    with pytest.raises(SystemExit, match="already in the ledger"):
+        RH.mode_link(types.SimpleNamespace(fake=False, file="a1", job="JW"))
+    sends = [e for e in map(json.loads, (tmp_path / "ledger.jsonl").read_text().splitlines()) if e["status"] == "sending"]
+    assert len(sends) == 1                                                        # still exactly one send

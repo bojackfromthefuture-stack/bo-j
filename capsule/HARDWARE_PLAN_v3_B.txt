@@ -17,13 +17,15 @@ units. Every rule below is enforced by experiments/run_hardware.py, from its led
 2. Interrupted jobs, partial data and no data. Each send of a test is one attempt in the ledger. A test job
    uses its 28-day window from the moment it is sent (addendum A, point 3). Then:
    a. Outcome unknown. If the runner stops before the job's result arrives (Ctrl-C, a lost connection, an
-      error on this side), the job may still complete on IBM. That test is not sent again until the attempt
-      is resolved with "run_hardware.py retrieve JOB_ID", which sends nothing. If a send never received a
-      job ID, a person checks IBM's Workloads page: a job found there is linked to the attempt ("link"; a
-      job ID already in the ledger is refused, and retrieve stops unless the job is on the attempt's chip and
-      was created within an hour of the send; "unlink" undoes a wrong link) and retrieved; if there is none,
-      the person records that nothing reached IBM ("nodata", typed confirmation). The 28-day window runs
-      from each send, not from when an attempt is resolved.
+      error on this side), the job may still complete on IBM. That test is not sent again until the attempt is
+      resolved with "run_hardware.py retrieve JOB_ID", which sends nothing. If a send never received a job ID,
+      a person checks IBM's Workloads page: a job found there is linked to the attempt ("link"; a job ID
+      already in the ledger is refused, and retrieve stops unless the job is on the attempt's chip and was
+      created within an hour of the send; "unlink" undoes a wrong link, without changing the send time, and an
+      unlinked job ID is never retrieved or linked again) and retrieved; if there is none, the person records
+      that nothing reached IBM ("nodata", typed confirmation). The 28-day window, and every time the runner
+      shows for an attempt, run from its original send, not from when the attempt is linked, unlinked or
+      resolved.
    b. Data. The job's results are first saved exactly as IBM's library returned them. If IBM returns results
       for some or all of the job's pubs and at least one pub can be read, every returned pub is saved to disk
       before the test is recorded as completed, then analysed as it is, with the numbers of planned, returned

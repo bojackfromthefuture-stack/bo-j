@@ -200,6 +200,11 @@ def attempts(args, kind, part=None):
     return out
 
 
+def first_send(args, att):
+    """utc of the attempt's original send (its first 'sending' entry); later entries never change it."""
+    return next((e["utc"] for e in ledger(args) if e.get("attempt") == att and e.get("status") == "sending"), None)
+
+
 def stop(args, msg):
     """Stop a real run; in a rehearsal, say where a real run would stop and carry on."""
     if args.fake:
@@ -232,7 +237,8 @@ def window_check(args, consumed, kind, part=None):
             stop(args, f"STOP: an earlier {kind} job ({last['job_id']}) was sent and its outcome is not known. It may\n"
                        f"still complete on IBM, so this test is not sent again until it is resolved. Run:\n"
                        f"  python run_hardware.py retrieve {last['job_id']}   (addendum B, point 2)")
-        stop(args, f"STOP: an earlier {kind} send (attempt {att}, {last['utc'][:16]} UTC) never received a job ID, so\n"
+        sent_at = (first_send(args, att) or last["utc"])[:16]
+        stop(args, f"STOP: an earlier {kind} send (attempt {att}, {sent_at} UTC) never received a job ID, so\n"
                    f"it is not known whether a job reached IBM. Check the Workloads page on IBM Quantum Platform for a\n"
                    f"job sent then. If there is one:   python run_hardware.py link {att} JOB_ID   then retrieve it.\n"
                    f"If there is none:              python run_hardware.py nodata {att}   (addendum B, point 2)")
@@ -637,6 +643,8 @@ def mode_retrieve(args):
     sent = next((e for e in entries if e.get("status") == "sent" and e.get("kind") in ("null", "shortgap")), None)
     if sent is None:
         sys.exit("STOP: this job ID is not a test job in this project's ledger (logs/hardware/ledger.jsonl).")
+    if any(e.get("unlinked") == job_id for e in ledger(args)):
+        sys.exit(f"STOP: job {job_id} was unlinked from its attempt; it is not this test's job. Nothing was changed.")
     if any(e.get("status") in ("done", "nodata") for e in entries):
         sys.exit("This job is already resolved in the ledger; for its data use:  python run_hardware.py analyse FILE.json")
     service, info = connect(args.instance)
@@ -668,13 +676,13 @@ def mode_link(args):
     if args.fake or not args.file or not args.job:
         sys.exit("Give the attempt id and the job ID:  python run_hardware.py link ATTEMPT JOB_ID")
     kind, part, last = _attempt(args, args.file)
-    if last["status"] != "sending":
+    if last["status"] not in ("sending", "unlinked"):
         sys.exit(f"STOP: attempt {args.file} is not a send without a job ID (its status is {last['status']}).")
-    if any(e.get("job_id") == args.job for e in ledger(args)):
+    if any(e.get("job_id") == args.job or e.get("unlinked") == args.job for e in ledger(args)):
         sys.exit(f"STOP: job {args.job} is already in the ledger (it belongs to another send or to the cost check).\n"
                  f"Nothing was changed.")
     ledger_add(args, kind=kind, part=part, attempt=args.file, status="sent", job_id=args.job, meta=last["meta"],
-               linked_by_hand=True, attempt_utc=last["utc"])
+               linked_by_hand=True, attempt_utc=first_send(args, args.file))
     print(f"linked. Now run:  python run_hardware.py retrieve {args.job}")
 
 
@@ -704,7 +712,8 @@ def mode_unlink(args):
     kind, part, last = _attempt(args, args.file)
     if not (last["status"] == "sent" and last.get("linked_by_hand")):
         sys.exit(f"STOP: attempt {args.file} has no link made by hand to undo (its status is {last['status']}).")
-    ledger_add(args, kind=kind, part=part, attempt=args.file, status="sending", meta=last["meta"], unlinked=last["job_id"])
+    ledger_add(args, kind=kind, part=part, attempt=args.file, status="unlinked", meta=last["meta"],
+               unlinked=last["job_id"])          # not a send: the window and the send time stay those of the first send
     print(f"unlinked {last['job_id']}. Check IBM's Workloads page again, then link the right job or record nodata.")
 
 
@@ -713,9 +722,10 @@ def mode_nodata(args):
     if args.fake or not args.file:
         sys.exit("Give the attempt id:  python run_hardware.py nodata ATTEMPT")
     kind, part, last = _attempt(args, args.file)
-    if last["status"] != "sending":
+    if last["status"] not in ("sending", "unlinked"):
         sys.exit(f"STOP: attempt {args.file} is not a send without a job ID (its status is {last['status']}).")
-    print(f"Attempt {args.file}: a {kind} send at {last['utc'][:16]} UTC that never received a job ID.")
+    print(f"Attempt {args.file}: a {kind} send at {(first_send(args, args.file) or last['utc'])[:16]} UTC that never "
+          f"received a job ID.")
     print("Confirm only if IBM Quantum Platform's Workloads page shows NO job sent at that time.")
     if input("Type NO JOB to record that nothing reached IBM: ").strip() != "NO JOB":
         sys.exit("Not confirmed; nothing was changed.")
