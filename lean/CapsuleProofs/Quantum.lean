@@ -45,9 +45,9 @@ noncomputable def actA (K : Matrix α α ℂ) (ρ : Matrix (α × β) (α × β)
     Matrix (α × β) (α × β) ℂ :=
   fun p q => ∑ x, ∑ x', K p.1 x * ρ (x, p.2) (x', q.2) * star (K q.1 x')
 
+omit [Fintype β] in
 /-- **No-signalling.** An operation on A alone, with Kraus operators `K i` satisfying
 `∑ᵢ (K i)† (K i) = 1`, does not change B's reduced state. -/
-omit [Fintype β] in
 theorem no_signalling [DecidableEq α] (K : ι → Matrix α α ℂ) (hK : ∑ i, (K i)ᴴ * K i = 1)
     (ρ : Matrix (α × β) (α × β) ℂ) :
     ptraceA (∑ i, actA (K i) ρ) = ptraceA ρ := by
