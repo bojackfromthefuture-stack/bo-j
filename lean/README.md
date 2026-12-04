@@ -21,8 +21,14 @@ GitHub's free runner for public repositories and uses no secrets.
 | `BinomialTail.lean` | `binom_tail_le` | For a binomial count, P(at least k successes) ≤ C(N,k) pᵏ. |
 | `BinomialTail.lean` | `two_matches_three_sigma` | Run 4 (2,998 headers, p = 2⁻¹⁶): two exact matches would give p ≤ 1.0460×10⁻³, below 3σ (1.3499×10⁻³). |
 | `BinomialTail.lean` | `four_matches_five_sigma` | Four exact matches would give p ≤ 1.8211×10⁻⁷, below 5σ (2.8665×10⁻⁷). |
+| `Quantum.lean` | `no_signalling` | Any operation on system A alone (Kraus operators with ∑ Kᵢ†Kᵢ = 1) leaves B's reduced state unchanged: entanglement alone carries no message. |
+| `Quantum.lean` | `measure_bell`, `bell_B`, `copy_B` | Measuring A's half of the Bell pair (\|00⟩ + \|11⟩)/√2 leaves the classical mixture ½(\|00⟩⟨00\| + \|11⟩⟨11\|): B holds a classical copy of A's bit, and B's own state is I/2 before and after. |
+| `Quantum.lean` | `lloyd_operator`, `lloyd_output`, `lloyd_paradox_excluded` | Under Lloyd's post-selected time loop, a gun qubit that flips the loop qubit when it fires gets C = Tr_loop(gate) = diag(2, 0): every input ends with the gun not firing, and a certain firing has weight 0 (that history is excluded). |
+| `Quantum.lean` | `sff_le_one` | The spectral form factor \|Tr U\|²/d² of any unitary U is at most 1. |
 
-The 3σ and 5σ levels are the standard normal tail values, used as given constants.
+The 3σ and 5σ levels are the standard normal tail values, used as given constants. In `Quantum.lean`, operators
+on one part of a two-part system are written entrywise (`actA K ρ` is (K ⊗ I) ρ (K ⊗ I)†), and the quantum results
+are consequences of quantum mechanics and of Lloyd's rule, not tests of whether nature follows Lloyd's rule.
 
 ## Versions
 
