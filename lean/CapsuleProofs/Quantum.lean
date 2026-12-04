@@ -130,7 +130,7 @@ noncomputable def lloydC : Matrix (Fin 2) (Fin 2) ℂ :=
 /-- Lloyd's operator C = Tr_loop(gate) is diag(2, 0). -/
 theorem lloyd_operator : ptraceB gunGate = lloydC := by
   ext a a'
-  fin_cases a <;> fin_cases a' <;> simp [ptraceB, gunGate, lloydC, Fin.sum_univ_two] <;> norm_num
+  fin_cases a <;> fin_cases a' <;> simp [ptraceB, gunGate, lloydC, Fin.sum_univ_two]
 
 /-- Lloyd's rule sends any gun state ρ to C ρ C† = 4 ρ₀₀ |0⟩⟨0|: after normalising, the gun
 never fires. -/
@@ -140,7 +140,7 @@ theorem lloyd_output (ρ : Matrix (Fin 2) (Fin 2) ℂ) :
   rw [lloyd_operator]
   ext a a'
   fin_cases a <;> fin_cases a' <;>
-    simp [Matrix.mul_apply, Matrix.conjTranspose_apply, Fin.sum_univ_two, lloydC] <;>
+    simp [Matrix.mul_apply, Matrix.conjTranspose_apply, Fin.sum_univ_two, lloydC, map_ofNat] <;>
     ring
 
 /-- A gun certain to fire (ρ = |1⟩⟨1|) gets output 0 under Lloyd's rule: that history is
