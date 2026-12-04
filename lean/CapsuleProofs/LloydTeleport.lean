@@ -42,8 +42,7 @@ theorem no_message_unconditioned {ι : Type*} [Fintype ι]
   rw [no_signalling K hK]
   ext c c'
   fin_cases c <;> fin_cases c' <;>
-    simp [ptraceA, sentState, Matrix.trace_fin_two, Fintype.sum_prod_type, Fin.sum_univ_two,
-      Matrix.one_apply] <;>
+    simp [ptraceA, sentState, Matrix.trace_fin_two, Fintype.sum_prod_type, Fin.sum_univ_two] <;>
     ring
 
 /-- Keeping only the |Φ⁺⟩ outcome of the Bell measurement on S and B, C's unnormalised state
@@ -53,7 +52,7 @@ theorem teleport_back (ρ : Matrix (Fin 2) (Fin 2) ℂ) :
   ext c c'
   fin_cases c <;> fin_cases c' <;>
     simp [ptraceA, actA, bell, sentState, Fintype.sum_prod_type, Fin.sum_univ_two,
-      Matrix.smul_apply, star_inv₀, star_ofNat] <;>
+      Matrix.smul_apply, map_ofNat] <;>
     ring
 
 /-- The |Φ⁺⟩ outcome has probability Tr ρ / 4 (= 1/4 for any message state): it carries no
