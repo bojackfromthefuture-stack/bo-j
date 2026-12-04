@@ -1,0 +1,168 @@
+# Scores forward batches of convention v2 automatically (capsule/SCHEDULE_v2.txt), once each.
+#
+# - On pull requests that touch the automation, and on a manual run left in "dry-run" mode, it only tests
+#   the pipeline: unit tests, a short download of past NIST days, the simulation. Nothing is scored.
+# - On its schedule (days 1-14 of March, June, September and December) or a manual run in "score" mode,
+#   it scores the next batch only if that batch has ended and has not been claimed or scored:
+#     1. finds the next batch from capsule/v2_scored.json; stops quietly if it has not ended;
+#     2. stops quietly if a branch results/<batch> already exists (claimed, awaiting your merge);
+#     3. stops with an error if CURBy-Q published on or after the batch's first day, or cannot be read
+#        (a person must then decide, as SCHEDULE_v2.txt section 4 requires);
+#     4. downloads the batch's NIST days and checks the file is complete;
+#     5. pushes branch results/<batch> with the data BEFORE scoring, so a batch can never be scored twice;
+#     6. scores it once, records the result on that branch, and opens an issue asking you to review and
+#        merge it. Nothing reaches the default branch without your merge.
+# It runs on GitHub's free runner for public repositories, uses only the automatic GITHUB_TOKEN, and has
+# a time limit. GitHub pauses scheduled workflows after 60 days without repository activity; if that
+# happens, run it by hand from the Actions tab (Run workflow, mode "score").
+name: v2 forward batches
+
+on:
+  schedule:
+    - cron: "17 6 1-14 3,6,9,12 *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "dry-run (test only, scores nothing) or score (score the next batch if it is due)"
+        type: choice
+        options: [dry-run, score]
+        default: dry-run
+  pull_request:
+    paths:
+      - ".github/workflows/v2-batches.yml"
+      - "capsule/automation/**"
+      - "capsule/header_inbox.py"
+      - "capsule/fetch_daily_nist.py"
+      - "capsule/fetch_curby.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v2-batches
+  cancel-in-progress: false
+
+jobs:
+  dry-run:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'dry-run')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: capsule
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: "3.13"
+      - name: Install numpy, scipy and pytest
+        run: python -m pip install numpy==2.5.3 scipy==1.18.1 pytest
+      - name: Unit tests (scorer and automation)
+        run: python -m pytest -q test_header_inbox.py automation/test_v2_batch.py
+      - name: Which batch is next
+        run: python automation/v2_batch.py next
+      - name: Can CURBy-Q be read from here (result shown, not acted on)
+        run: python automation/v2_batch.py curby-check 2027-03-01 2027-05-31 || echo "exit code $? (2 = published, 3 = unreachable)"
+      - name: Download three past NIST days and check the file (no scoring)
+        run: |
+          python fetch_daily_nist.py --first 2026-11-01 --last 2026-11-03 --out "$RUNNER_TEMP/dry.jsonl" --delay 0.5
+          python automation/v2_batch.py check-file "$RUNNER_TEMP/dry.jsonl"
+      - name: Scorer on simulated headers
+        run: python header_inbox.py simulate
+
+  score:
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'score'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      issues: write
+    defaults:
+      run:
+        working-directory: capsule
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: "3.13"
+      - name: Install numpy and scipy
+        run: python -m pip install numpy==2.5.3 scipy==1.18.1
+
+      - name: Next batch, and is it due?
+        id: next
+        run: |
+          python automation/v2_batch.py next | tee "$RUNNER_TEMP/next.json"
+          python - "$RUNNER_TEMP/next.json" >> "$GITHUB_OUTPUT" <<'EOF'
+          import json, sys
+          n = json.load(open(sys.argv[1]))
+          print(f"batch={n['batch']}\nfirst={n['first']}\nlast={n['last']}\ndue={'yes' if n['due'] else 'no'}")
+          EOF
+
+      - name: Already claimed?
+        id: claimed
+        if: steps.next.outputs.due == 'yes'
+        run: |
+          if git ls-remote --exit-code origin "refs/heads/results/${{ steps.next.outputs.batch }}" > /dev/null; then
+            echo "results/${{ steps.next.outputs.batch }} exists: this batch is claimed and awaits your merge. Nothing to do."
+            echo "go=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: CURBy-Q check
+        if: steps.next.outputs.due == 'yes' && steps.claimed.outputs.go == 'yes'
+        run: python automation/v2_batch.py curby-check "${{ steps.next.outputs.first }}" "${{ steps.next.outputs.last }}"
+
+      - name: Download the batch's NIST days and check the file
+        if: steps.next.outputs.due == 'yes' && steps.claimed.outputs.go == 'yes'
+        run: |
+          B="${{ steps.next.outputs.batch }}"
+          python fetch_daily_nist.py --batch "$B"
+          python automation/v2_batch.py check-file "nist_$B.jsonl"
+
+      - name: Claim the batch (push the data before scoring)
+        if: steps.next.outputs.due == 'yes' && steps.claimed.outputs.go == 'yes'
+        run: |
+          B="${{ steps.next.outputs.batch }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "results/$B"
+          mkdir -p data/v2
+          mv "nist_$B.jsonl" "nist_$B.jsonl.range" data/v2/
+          {
+            echo "Batch $B (${{ steps.next.outputs.first }} to ${{ steps.next.outputs.last }}) claimed for scoring."
+            echo "Claimed at: $(date -u +%Y-%m-%dT%H:%M:%SZ) by workflow run ${{ github.run_id }}."
+            echo "SHA-256 of the data file, fixed before scoring:"
+            sha256sum "data/v2/nist_$B.jsonl"
+          } > "data/v2/CLAIM_$B.txt"
+          git add data/v2
+          git commit -m "Claim forward batch $B: NIST data fixed before scoring"
+          git push origin "results/$B"
+
+      - name: Score once and record
+        if: steps.next.outputs.due == 'yes' && steps.claimed.outputs.go == 'yes'
+        run: |
+          set -o pipefail
+          B="${{ steps.next.outputs.batch }}"
+          python header_inbox.py batch "$B" "data/v2/nist_$B.jsonl" - "$RUNNER_TEMP/$B.json" 2>&1 | tee "logs/v2_${B}_console.txt"
+          python automation/v2_batch.py record "$RUNNER_TEMP/$B.json"
+          cp "$RUNNER_TEMP/$B.json" "data/v2/result_$B.json"
+          git add -A data/v2 logs v2_scored.json RESULTS.md
+          git commit -m "Forward batch $B scored once (convention v2)"
+          git push origin "results/$B"
+
+      - name: Ask for review
+        if: steps.next.outputs.due == 'yes' && steps.claimed.outputs.go == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          B="${{ steps.next.outputs.batch }}"
+          LEVEL=$(python -c "import json; print(json.load(open('data/v2/result_$B.json'))['level'])")
+          URL="${{ github.server_url }}/${{ github.repository }}/compare/${{ github.event.repository.default_branch }}...results/$B?expand=1"
+          gh issue create --title "Forward batch $B scored: $LEVEL" --body "Batch $B was downloaded and scored once by workflow run ${{ github.run_id }}.
+
+          Result: **$LEVEL**. Console output and the RESULTS.md section are on branch \`results/$B\`.
+
+          Open the pull request to review and merge it: $URL"

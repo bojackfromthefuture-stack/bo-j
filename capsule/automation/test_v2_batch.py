@@ -1,0 +1,97 @@
+"""Tests for automation/v2_batch.py and the batch pipeline. Run: python -m pytest capsule/automation -q"""
+import json
+from datetime import date, timedelta
+
+import pytest
+
+pytest.importorskip("numpy")
+pytest.importorskip("scipy")
+import v2_batch as vb  # noqa: E402
+import header_inbox as h  # noqa: E402
+
+
+def _record(tmp_path, batches=()):
+    p = tmp_path / "v2_scored.json"
+    p.write_text(json.dumps({"note": "test", "run4": {"first": "2018-07-23", "last": "2026-12-02", "N": 2998, "K": 0},
+                             "batches": [{"batch": b, "first": "x", "last": "y", "N": 80, "K": 0} for b in batches]}))
+    return p
+
+
+def test_next_batch_and_due(tmp_path):
+    r = _record(tmp_path)
+    assert vb.next_batch(r, today=date(2027, 2, 28)) == {"batch": "F1", "first": "2026-12-03",
+                                                         "last": "2027-02-28", "due": False}
+    assert vb.next_batch(r, today=date(2027, 3, 1))["due"] is True
+    r2 = _record(tmp_path, ["F1"])
+    n = vb.next_batch(r2, today=date(2027, 6, 1))
+    assert (n["batch"], n["first"], n["last"], n["due"]) == ("F2", "2027-03-01", "2027-05-31", True)
+
+
+def test_curby_decision():
+    assert vb.curby_decision(date(2025, 8, 22), "2026-12-03") == 0
+    assert vb.curby_decision(date(2026, 12, 3), "2026-12-03") == vb.NEEDS_HUMAN
+    assert vb.curby_decision(date(2027, 1, 9), "2026-12-03") == vb.NEEDS_HUMAN
+    assert vb.curby_decision(None, "2026-12-03") == vb.UNREACHABLE
+
+
+def _nist_file(tmp_path, name, drop=None):
+    first, last = h.batch_range(name)
+    recs, d = [], first
+    while d <= last:
+        if d != drop:
+            recs.append({"day": d.isoformat(), "timeStamp": f"{d}T00:00:00.000Z", "outputValue": "ab" * 64})
+        d += timedelta(days=1)
+    p = tmp_path / f"nist_{name}.jsonl"
+    p.write_text("".join(json.dumps(r) + "\n" for r in recs))
+    (tmp_path / f"nist_{name}.jsonl.range").write_text(json.dumps({"first": first.isoformat(),
+                                                                   "last": last.isoformat()}))
+    return p, last
+
+
+def test_check_file(tmp_path):
+    p, _ = _nist_file(tmp_path, "F1")
+    assert vb.check_file(str(p)) == (88, 88)
+    bad, _ = _nist_file(tmp_path, "F2", drop=date(2027, 4, 1))
+    with pytest.raises(SystemExit):
+        vb.check_file(str(bad))
+
+
+def test_pipeline_scores_once_and_records(tmp_path):
+    rec = _record(tmp_path)
+    results = tmp_path / "RESULTS.md"
+    results.write_text("# Results\n\n## Forward batches: clarification\n\ntext\n\n## Reproduce\n\nsteps\n")
+    nist, last = _nist_file(tmp_path, "F1")
+    out = tmp_path / "F1.json"
+    h.score_batch("F1", str(nist), "-", today=last + timedelta(days=1), record_path=str(rec), json_out=str(out))
+    s = json.loads(out.read_text())
+    assert (s["batch"], s["N"], s["level"], s["pooled"]["N"], s["pooled"]["batches"]) == ("F1", 88, s["level"], 3086, ["F1"])
+    assert s["level"] in ("null", "evidence", "candidate")
+    vb.record(str(out), record_path=str(rec), results_path=str(results))
+    r = json.loads(rec.read_text())
+    assert [b["batch"] for b in r["batches"]] == ["F1"] and r["batches"][0]["N"] == 88
+    text = results.read_text()
+    assert text.index("## Forward batch F1") < text.index("## Reproduce")
+    assert text.index("## Forward batches: clarification") < text.index("## Forward batch F1")
+    with pytest.raises(SystemExit):                       # recording the same batch twice is refused
+        vb.record(str(out), record_path=str(rec), results_path=str(results))
+    with pytest.raises(SystemExit):                       # and scoring it again is refused
+        h.score_batch("F1", str(nist), "-", today=last + timedelta(days=1), record_path=str(rec))
+
+
+def test_record_refuses_out_of_order(tmp_path):
+    rec = _record(tmp_path)
+    results = tmp_path / "RESULTS.md"
+    results.write_text("## Reproduce\n")
+    s = tmp_path / "F2.json"
+    s.write_text(json.dumps({"batch": "F2", "first": "2027-03-01", "last": "2027-05-31", "N": 92, "K": 0}))
+    with pytest.raises(SystemExit):
+        vb.record(str(s), record_path=str(rec), results_path=str(results))
+
+
+def test_results_section_wording():
+    s = {"batch": "F1", "first": "2026-12-03", "last": "2027-02-28", "N": 88, "K": 1, "p": 1.34e-3, "z": 0.1,
+         "level": "evidence", "sources": [{"source": "NIST-beacon-2.0", "N": 88, "K": 1, "p": 1.34e-3, "z": 0.1}],
+         "controls": {"K_mean": 0.0, "K_share": 1.0, "z_mean": 0.0, "z_sd": 1.0, "z_share": 0.5},
+         "pooled": {"N": 3086, "K": 1, "p": 0.046, "batches": ["F1"]}}
+    t = vb.results_section(s)
+    assert "3σ evidence" in t and "| NIST-beacon-2.0 | 88 | 1 |" in t and "run 4 and F1" in t

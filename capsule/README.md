@@ -101,6 +101,16 @@ python fetch_daily_nist.py --batch F1                    # from 1 Mar 2027 (UTC)
 python header_inbox.py batch F1 nist_F1.jsonl -          # once; "-" while CURBy-Q publishes nothing new
 ```
 
+**Automatic scoring.** The `v2 forward batches` GitHub workflow ([.github/workflows/v2-batches.yml](../.github/workflows/v2-batches.yml))
+does this for you on GitHub's free runner, on days 1–14 of March, June, September and December. It scores the next
+batch only once it has ended, stops if CURBy-Q published during the batch (a person decides then), pushes the
+downloaded data to a branch `results/<batch>` *before* scoring so a batch can never be scored twice, scores it once,
+writes the RESULTS.md section and the scoring record on that branch, and opens an issue asking you to review and merge
+it. Nothing reaches the default branch without your merge. GitHub pauses scheduled workflows after 60 days without
+repository activity; if that happens, start it by hand: Actions tab, *v2 forward batches*, *Run workflow*, mode
+`score`. Mode `dry-run` (the default) only tests the pipeline and scores nothing. If you score a batch by hand instead,
+do not also let the workflow run for it.
+
 Results are in [RESULTS.md](RESULTS.md). All four runs are null. Under v1: NIST's beacon over three batches (about 9.5
 days, 7.0 million bits, fewer than 8.6×10⁻⁴ steered) and CURBy-Q's 14.3 million Bell-test bits (fewer than 6.1×10⁻⁴);
 across all 21.4 million bits, fewer than 5.5×10⁻⁴ were steered (95%). Under v2: no exact header in 2,998 days, and fewer

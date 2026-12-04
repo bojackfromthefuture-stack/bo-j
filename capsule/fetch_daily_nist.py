@@ -104,7 +104,7 @@ def main():
 
     if failed:
         print(f"\n{len(failed)} days could not be fetched. Run the same command again before scoring.")
-        return
+        sys.exit(1)
     print(f"\nall {len(days):,} days saved. When CONVENTION_v2.txt is merged on GitHub, score once with:")
     print(f"  python header_inbox.py score {a.out} curbyq.jsonl")
 
