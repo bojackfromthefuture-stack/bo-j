@@ -30,6 +30,8 @@ runs on GitHub's free runner for public repositories and uses no secrets.
 | `Quantum.lean` | `measure_bell`, `bell_B`, `copy_B` | Measuring A's half of the Bell pair (\|00⟩ + \|11⟩)/√2 leaves the classical mixture ½(\|00⟩⟨00\| + \|11⟩⟨11\|): B holds a classical copy of A's bit, and B's own state is I/2 before and after. |
 | `Quantum.lean` | `lloyd_operator`, `lloyd_output`, `lloyd_paradox_excluded` | Under Lloyd's post-selected time loop, a gun qubit that flips the loop qubit when it fires gets C = Tr_loop(gate) = diag(2, 0): every input ends with the gun not firing, and a certain firing has weight 0 (that history is excluded). |
 | `Quantum.lean` | `sff_le_one` | The spectral form factor \|Tr U\|²/d² of any unitary U is at most 1. |
+| `LloydTeleport.lean` | `no_message_unconditioned` | In post-selected teleportation (message qubit S in state ρ, Bell pair on B and C made in the past), any operation on S and B with all outcomes kept leaves C in (Tr ρ / 2)·I: no message. |
+| `LloydTeleport.lean` | `teleport_back`, `teleport_back_prob` | Keeping only the \|Φ⁺⟩ outcome of the Bell measurement on S and B, C's state is ρ/4; that outcome has probability 1/4 for every message, so after renormalising C holds exactly ρ. The only difference between no message and a perfect message to the past is the assumption that nature allows only that outcome, which is Lloyd's rule. |
 
 The 3σ and 5σ levels are the standard normal tail values, used as given constants. In `Quantum.lean`, operators
 on one part of a two-part system are written entrywise (`actA K ρ` is (K ⊗ I) ρ (K ⊗ I)†), and the quantum results
