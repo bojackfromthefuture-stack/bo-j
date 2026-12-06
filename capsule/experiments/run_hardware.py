@@ -107,9 +107,23 @@ def scrub(text):
     return text
 
 
+# IBM's cloud SDK (ibm-cloud-sdk-core), which the library uses to list instances and to look up each instance's plan
+# and pricing, also takes service addresses, and even "disable TLS checks", from these sources. Any of them could
+# send the sign-in token elsewhere or return a fake "free" pricing, so none may be present.
+SDK_SERVICES = ("GLOBAL_SEARCH", "GLOBAL_CATALOG", "RESOURCE_CONTROLLER")
+SDK_ENV = ("IBM_CREDENTIALS_FILE", "VCAP_SERVICES")
+SDK_FILE = "ibm-credentials.env"
+
+
 def check_environment():
     """Refuse to ask for the key while a setting is present that could leak it or bypass a check."""
     found = [f"  {k}: {why}" for k, why in RISKY_ENV.items() if os.environ.get(k)]
+    why_sdk = "gives IBM's cloud SDK another address or settings for the instance and plan lookups"
+    found += [f"  {k}: {why_sdk}" for k in sorted(os.environ)
+              if k in SDK_ENV or any(k.upper().startswith(p) for p in SDK_SERVICES)]
+    found += [f"  file {f}: {why_sdk}" for f in {os.path.join(os.getcwd(), SDK_FILE),
+                                                 os.path.join(os.path.expanduser("~"), SDK_FILE)}
+              if os.path.isfile(f)]
     if os.environ.get("QISKIT_IBM_RUNTIME_LOG_LEVEL", "").strip().upper() == "DEBUG":
         found.append("  QISKIT_IBM_RUNTIME_LOG_LEVEL=DEBUG: makes the IBM library log its requests in full")
     if found:
@@ -890,6 +904,10 @@ def main():
         if isinstance(e.code, str):
             raise SystemExit(scrub(e.code)) from None
         raise
+    except Exception:                             # so does any unexpected error, traceback included
+        import traceback
+        sys.stderr.write(scrub(traceback.format_exc()))
+        raise SystemExit("STOP: unexpected error (above). Nothing more will be sent; report it before going on.") from None
 
 
 def _dispatch(a):

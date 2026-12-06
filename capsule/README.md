@@ -223,7 +223,9 @@ hidden prompt; nothing appears as you paste it. The key goes straight to IBM's l
 written to disk, printed or logged. Do not use `save_account`: it stores the key in plain text. The runner stops before
 asking for the key if a setting in the environment could send the key elsewhere, log it or skip the plan check
 (`IAM_URL`, `QISKIT_IBM_RUNTIME_LOG_FILE`, `QISKIT_FUNCTIONS_EXPERIMENTAL`, `QISKIT_IBM_TOKEN`, or
-`QISKIT_IBM_RUNTIME_LOG_LEVEL=DEBUG`), and it says so if an old saved account exists. IBM's library prints "Loading
+`QISKIT_IBM_RUNTIME_LOG_LEVEL=DEBUG`, any `GLOBAL_SEARCH*`, `GLOBAL_CATALOG*` or `RESOURCE_CONTROLLER*` setting,
+`IBM_CREDENTIALS_FILE`, `VCAP_SERVICES`, or an `ibm-credentials.env` file in the current or home folder: IBM's cloud SDK
+takes addresses for the plan lookup from these), and it says so if an old saved account exists. IBM's library prints "Loading
 account with the given token. A saved account will not be used."; that is expected. The safest habit is to create a
 key on the IBM Quantum Platform dashboard just before a window's commands and delete it on IBM's API keys page once
 a window's commands have finished (`retrieve`, if ever needed, works with a new key).

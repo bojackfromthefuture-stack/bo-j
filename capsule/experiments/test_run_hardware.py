@@ -45,7 +45,9 @@ def fake_runtime(monkeypatch):
     import getpass, builtins
     monkeypatch.setattr(getpass, "getpass", lambda prompt="": KEY)
     monkeypatch.setattr(builtins, "input", lambda prompt="": crn("typed"))
-    for k in list(RH.RISKY_ENV) + ["QISKIT_IBM_RUNTIME_LOG_LEVEL"]:
+    import os
+    for k in list(RH.RISKY_ENV) + ["QISKIT_IBM_RUNTIME_LOG_LEVEL"] + list(RH.SDK_ENV) + \
+            [k for k in os.environ if k.upper().startswith(RH.SDK_SERVICES)]:
         monkeypatch.delenv(k, raising=False)
 
 
@@ -81,7 +83,10 @@ def test_saved_account_is_never_used_and_is_reported(tmp_path, monkeypatch, caps
 
 @pytest.mark.parametrize("var,val", [("IAM_URL", "https://example.com"), ("QISKIT_IBM_RUNTIME_LOG_FILE", "log.txt"),
                                      ("QISKIT_FUNCTIONS_EXPERIMENTAL", "1"), ("QISKIT_IBM_TOKEN", "x"),
-                                     ("QISKIT_IBM_RUNTIME_LOG_LEVEL", "debug")])
+                                     ("QISKIT_IBM_RUNTIME_LOG_LEVEL", "debug"),
+                                     ("GLOBAL_CATALOG_URL", "https://example.com"), ("GLOBAL_SEARCH_URL", "x"),
+                                     ("GLOBAL_CATALOG_DISABLE_SSL", "true"), ("RESOURCE_CONTROLLER_URL", "x"),
+                                     ("IBM_CREDENTIALS_FILE", "c.env"), ("VCAP_SERVICES", "{}")])
 def test_risky_environment_stops_before_the_key_is_asked(monkeypatch, var, val):
     monkeypatch.setenv(var, val)
     import getpass
@@ -618,3 +623,35 @@ def test_key_is_blanked_from_ledger_files_and_stop_messages(tmp_path, monkeypatc
     with pytest.raises(SystemExit) as e:
         RH.main()
     assert KEY not in str(e.value.code) and "<key>" in str(e.value.code)
+
+
+def test_sdk_credentials_file_stops_before_the_key_is_asked(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "ibm-credentials.env").write_text("GLOBAL_CATALOG_URL=https://example.com\n")
+    with pytest.raises(SystemExit, match="ibm-credentials.env"):
+        RH.connect()
+    assert FakeQRS.constructed_with == []
+
+
+def test_sdk_really_reads_these_sources(tmp_path, monkeypatch):
+    """The real ibm-cloud-sdk-core takes a catalog address from the environment and from ibm-credentials.env."""
+    from ibm_cloud_sdk_core.utils import read_external_sources
+    monkeypatch.setenv("GLOBAL_CATALOG_URL", "https://example.com")
+    assert read_external_sources("global_catalog").get("URL") == "https://example.com"
+    monkeypatch.delenv("GLOBAL_CATALOG_URL")
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "ibm-credentials.env").write_text("GLOBAL_SEARCH_URL=https://example.org\n")
+    assert read_external_sources("global_search").get("URL") == "https://example.org"
+
+
+def test_unexpected_error_traceback_is_scrubbed(monkeypatch, capsys):
+    monkeypatch.setattr(RH, "_SECRETS", [KEY])
+    monkeypatch.setattr(sys, "argv", ["run_hardware.py", "analyse"])
+
+    def boom(a):
+        raise RuntimeError(f"server echoed apikey {KEY}")
+    monkeypatch.setattr(RH, "_dispatch", boom)
+    with pytest.raises(SystemExit, match="unexpected error"):
+        RH.main()
+    err = capsys.readouterr().err
+    assert KEY not in err and "<key>" in err and "RuntimeError" in err
