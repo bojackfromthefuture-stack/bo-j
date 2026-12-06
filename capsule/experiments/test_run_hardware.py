@@ -8,22 +8,28 @@ import run_hardware as RH  # noqa: E402
 REAL_CHECK_VERSIONS = RH.check_versions
 
 
+KEY = "k3y-For-Tests-0123456789abcdefghijklmnopqrs"   # stands in for a 44-character API key
+
+
+def crn(x):
+    return RH.CRN_PREFIX + f"us-east:a/acct:{x}::"
+
+
 class FakeQRS:
-    accounts = {"default": {}}
-    account_instance = None
+    accounts = {}
     instance_list = []
     constructed_with = []
+    raise_with = None
 
-    def __init__(self, instance=None):
-        FakeQRS.constructed_with.append(instance)
-        self._instance = instance or FakeQRS.account_instance
+    def __init__(self, channel=None, token=None, instance=None, **kw):
+        assert not kw, kw
+        FakeQRS.constructed_with.append((channel, token, instance))
+        if FakeQRS.raise_with:
+            raise ValueError(FakeQRS.raise_with)
 
     @classmethod
     def saved_accounts(cls):
         return cls.accounts
-
-    def active_account(self):
-        return {"instance": self._instance}
 
     def instances(self):
         return FakeQRS.instance_list
@@ -35,40 +41,108 @@ def fake_runtime(monkeypatch):
     mod.QiskitRuntimeService = FakeQRS
     monkeypatch.setitem(sys.modules, "qiskit_ibm_runtime", mod)
     monkeypatch.setattr(RH, "check_versions", lambda: None)      # tested separately below
-    FakeQRS.accounts, FakeQRS.account_instance, FakeQRS.instance_list = {"default": {}}, None, []
-    FakeQRS.constructed_with = []
+    FakeQRS.accounts, FakeQRS.instance_list, FakeQRS.constructed_with, FakeQRS.raise_with = {}, [], [], None
+    import getpass, builtins
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": KEY)
+    monkeypatch.setattr(builtins, "input", lambda prompt="": crn("typed"))
+    for k in list(RH.RISKY_ENV) + ["QISKIT_IBM_RUNTIME_LOG_LEVEL"]:
+        monkeypatch.delenv(k, raising=False)
 
 
-def test_no_saved_account():
-    FakeQRS.accounts = {}
-    with pytest.raises(SystemExit, match="No saved IBM account"):
+def test_key_is_passed_to_ibm_and_never_written(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path)); monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    FakeQRS.instance_list = [{"crn": crn("typed"), "name": "free", "plan": "open", "pricing_type": "free"}]
+    service, info = RH.connect()
+    assert FakeQRS.constructed_with == [("ibm_quantum_platform", KEY, crn("typed"))]   # one service, explicit key
+    assert info["plan"] == "open" and list(tmp_path.iterdir()) == []                  # nothing saved anywhere
+
+
+def test_key_never_printed(capsys):
+    FakeQRS.instance_list = [{"crn": crn("typed"), "name": "free", "plan": "open", "pricing_type": "free"}]
+    RH.connect()
+    FakeQRS.raise_with = f"bad key {KEY} for instance"
+    with pytest.raises(SystemExit) as e:
         RH.connect()
+    out = capsys.readouterr()
+    assert KEY not in out.out + out.err + str(e.value) and "<key>" in str(e.value)
 
 
-def test_account_without_instance_is_refused():
-    with pytest.raises(SystemExit, match="names no instance"):
+def test_saved_account_is_never_used_and_is_reported(tmp_path, monkeypatch, capsys):
+    f = tmp_path / "qiskit-ibm.json"
+    monkeypatch.setattr(RH, "SAVED_ACCOUNTS", str(f))
+    FakeQRS.instance_list = [{"crn": crn("typed"), "name": "free", "plan": "open", "pricing_type": "free"}]
+    RH.connect()
+    assert "plain" not in capsys.readouterr().out and not f.exists()       # no file: no warning, none created
+    f.write_text('{"default-ibm-quantum-platform": {"token": "old"}}')
+    RH.connect()
+    assert "plain" in capsys.readouterr().out and FakeQRS.constructed_with[-1][1] == KEY
+
+
+@pytest.mark.parametrize("var,val", [("IAM_URL", "https://example.com"), ("QISKIT_IBM_RUNTIME_LOG_FILE", "log.txt"),
+                                     ("QISKIT_FUNCTIONS_EXPERIMENTAL", "1"), ("QISKIT_IBM_TOKEN", "x"),
+                                     ("QISKIT_IBM_RUNTIME_LOG_LEVEL", "debug")])
+def test_risky_environment_stops_before_the_key_is_asked(monkeypatch, var, val):
+    monkeypatch.setenv(var, val)
+    import getpass
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": pytest.fail("the key was asked for"))
+    with pytest.raises(SystemExit, match=var):
+        RH.connect()
+    assert FakeQRS.constructed_with == []
+
+
+def test_window_that_cannot_hide_input_is_refused(monkeypatch):
+    import getpass, warnings
+
+    def echoing(prompt=""):
+        warnings.warn("Can not control echo on the terminal.", getpass.GetPassWarning)
+        return KEY
+    monkeypatch.setattr(getpass, "getpass", echoing)
+    with pytest.raises(SystemExit, match="cannot hide"):
+        RH.connect()
+    assert FakeQRS.constructed_with == []
+
+
+@pytest.mark.parametrize("bad", ["", "my key with spaces"])
+def test_empty_or_spaced_key_is_refused(monkeypatch, bad):
+    import getpass
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": bad)
+    with pytest.raises(SystemExit, match="not an API key"):
+        RH.connect()
+    assert FakeQRS.constructed_with == []
+
+
+@pytest.mark.parametrize("bad", ["open-1", "crn:v1:staging:public:quantum-computing:us-east:a/x:y::",
+                                 "crn:v1:bluemix:public:other-service:us-east:a/x:y::"])
+def test_only_a_public_quantum_crn_is_accepted(bad):
+    with pytest.raises(SystemExit, match="not an IBM Quantum instance CRN"):
+        RH.connect(bad)
+    assert FakeQRS.constructed_with == []
+
+
+def test_ibm_refusal_stops_cleanly():
+    FakeQRS.raise_with = "The given API token is associated with an account that does not have access"
+    with pytest.raises(SystemExit, match="did not accept"):
         RH.connect()
 
 
 def test_paid_instance_is_refused():
-    FakeQRS.account_instance = "crn:paid"
-    FakeQRS.instance_list = [{"crn": "crn:paid", "name": "mine", "plan": "Pay-As-You-Go", "pricing_type": "paid"}]
+    FakeQRS.instance_list = [{"crn": crn("typed"), "name": "mine", "plan": "Pay-As-You-Go", "pricing_type": "paid"}]
     with pytest.raises(SystemExit, match="not confirmed as the free Open Plan"):
         RH.connect()
 
 
 def test_open_named_but_paid_pricing_is_refused():
-    FakeQRS.account_instance = "crn:x"
-    FakeQRS.instance_list = [{"crn": "crn:x", "name": "x", "plan": "Open", "pricing_type": "paid"}]
+    FakeQRS.instance_list = [{"crn": crn("typed"), "name": "x", "plan": "Open", "pricing_type": "paid"}]
     with pytest.raises(SystemExit, match="not confirmed as the free Open Plan"):
         RH.connect()
 
 
 def test_open_plan_is_accepted_and_pinned():
-    FakeQRS.account_instance = "crn:open"
-    FakeQRS.instance_list = [{"crn": "crn:open", "name": "free", "plan": "Open", "pricing_type": "free"}]
-    service, info = RH.connect()
-    assert info["plan"] == "Open" and FakeQRS.constructed_with[-1] == "crn:open"
+    FakeQRS.instance_list = [{"crn": crn("other"), "name": "paid", "plan": "Standard", "pricing_type": "paygo"},
+                             {"crn": crn("open"), "name": "free", "plan": "Open", "pricing_type": "free"}]
+    service, info = RH.connect(crn("open"))
+    assert info["plan"] == "Open" and FakeQRS.constructed_with[-1][2] == crn("open")
 
 
 def test_budget_and_ceiling():
@@ -139,8 +213,7 @@ def test_same_qubits_for_every_circuit():
 
 @pytest.mark.parametrize("pricing", ["paygo", "trial", "subscription", "unknown", ""])
 def test_only_free_pricing_passes(pricing):
-    FakeQRS.account_instance = "crn:y"
-    FakeQRS.instance_list = [{"crn": "crn:y", "name": "y", "plan": "Open", "pricing_type": pricing}]
+    FakeQRS.instance_list = [{"crn": crn("typed"), "name": "y", "plan": "Open", "pricing_type": pricing}]
     with pytest.raises(SystemExit, match="not confirmed as the free Open Plan"):
         RH.connect()
 
@@ -320,9 +393,9 @@ def test_arms_have_the_same_operations_in_the_same_order():
 
 
 def test_unknown_instance_message_asks_for_the_crn():
-    FakeQRS.instance_list = [{"crn": "crn:v1:other", "name": "open-1", "plan": "Open", "pricing_type": "free"}]
+    FakeQRS.instance_list = [{"crn": crn("other"), "name": "open-1", "plan": "Open", "pricing_type": "free"}]
     with pytest.raises(SystemExit, match="CRN"):
-        RH.connect("open-1")
+        RH.connect(crn("typed"))
 
 
 def _ledger(tmp_path, monkeypatch, *entries):
@@ -516,3 +589,32 @@ def test_unlink_keeps_the_original_send(tmp_path, monkeypatch):
         RH.mode_link(types.SimpleNamespace(fake=False, file="a1", job="JW"))
     sends = [e for e in map(json.loads, (tmp_path / "ledger.jsonl").read_text().splitlines()) if e["status"] == "sending"]
     assert len(sends) == 1                                                        # still exactly one send
+
+
+def test_real_library_uses_the_given_key_and_never_reads_or_writes_a_saved_account(tmp_path, monkeypatch):
+    """With the pinned qiskit-ibm-runtime: channel + token + CRN builds the account from these alone (no network)."""
+    import os
+    from qiskit_ibm_runtime.accounts import management
+    monkeypatch.setenv("HOME", str(tmp_path)); monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("QISKIT_IBM_TOKEN", "from-env"); monkeypatch.setenv("QISKIT_IBM_INSTANCE", crn("env"))
+    monkeypatch.setattr(management.AccountManager, "get", classmethod(lambda *a, **k: pytest.fail("saved account read")))
+    QRS = REAL_RUNTIME.QiskitRuntimeService
+    acct = QRS._discover_account(object.__new__(QRS), token=KEY, channel="ibm_quantum_platform", instance=crn("typed"))
+    assert (acct.token, acct.instance, acct.channel) == (KEY, crn("typed"), "ibm_quantum_platform")
+    assert not any(os.scandir(tmp_path))
+
+
+def test_key_is_blanked_from_ledger_files_and_stop_messages(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    monkeypatch.setattr(RH, "_SECRETS", [KEY])
+    args = types.SimpleNamespace(fake=False)
+    RH.ledger_add(args, kind="cost", status="refused", error=f"header apikey {KEY}")
+    RH.save("x", {"backend": "b", "error": KEY}, args)
+    for f in tmp_path.iterdir():
+        assert KEY not in f.read_text() and "<key>" in f.read_text()
+    monkeypatch.setattr(sys, "argv", ["run_hardware.py", "analyse"])
+    monkeypatch.setattr(RH, "_dispatch", lambda a: sys.exit(f"STOP: {KEY}"))
+    with pytest.raises(SystemExit) as e:
+        RH.main()
+    assert KEY not in str(e.value.code) and "<key>" in str(e.value.code)

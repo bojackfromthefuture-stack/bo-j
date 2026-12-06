@@ -26,6 +26,10 @@ Safeguards (each one stops the script before anything is sent):
      short-gap parts, weeks apart, will usually use different qubits.)
   6. Nothing is sent until you type YES after seeing the chip, the shots and the projected time.
 
+Your API key is never saved. Every real run asks for it at a hidden prompt and passes it straight to IBM's library,
+which keeps it in memory until the run ends; a saved account (the .qiskit folder) is never read. The run stops before
+asking if a setting in the environment could send the key elsewhere, log it, or skip the plan check.
+
 Add --fake to rehearse any mode locally on IBM's simulated Heron chip (no account, no cost). Rehearsal
 files go to logs/hardware/rehearsal/, which git ignores; a real run never reads them.
 """
@@ -81,33 +85,114 @@ def check_versions():
             wrong.append(f"{pkg} {have} (needs {want})")
     if wrong:
         sys.exit("STOP: these packages are not the versions this script was checked against:\n  " + "\n  ".join(wrong) +
-                 "\nInstall them with:  pip install -r requirements-ibm.txt\nNothing was sent.")
+                 "\nInstall them with:  pip install --require-hashes --only-binary :all: -r requirements-ibm.txt\n"
+                 "Nothing was sent.")
+
+
+# Settings in the environment that the IBM library reads and that would weaken the key's protection.
+RISKY_ENV = {
+    "IAM_URL": "makes the IBM library send your API key to that address instead of IBM's sign-in service",
+    "QISKIT_IBM_RUNTIME_LOG_FILE": "makes the IBM library write its log, which can include sign-in details, to a file",
+    "QISKIT_FUNCTIONS_EXPERIMENTAL": "makes the IBM library skip the plan and pricing lookup this runner relies on",
+    "QISKIT_IBM_TOKEN": "keeps an API key in an environment variable, where other programs can read it",
+}
+CRN_PREFIX = "crn:v1:bluemix:public:quantum-computing:"     # IBM Quantum instances on IBM's public cloud
+_SECRETS = []                 # this run's API key, held only so that it can be blanked out of anything written
+
+
+def scrub(text):
+    """Replace the API key, should any message ever contain it, before it is printed or written to a file."""
+    for k in _SECRETS:
+        text = text.replace(k, "<key>")
+    return text
+
+
+def check_environment():
+    """Refuse to ask for the key while a setting is present that could leak it or bypass a check."""
+    found = [f"  {k}: {why}" for k, why in RISKY_ENV.items() if os.environ.get(k)]
+    if os.environ.get("QISKIT_IBM_RUNTIME_LOG_LEVEL", "").strip().upper() == "DEBUG":
+        found.append("  QISKIT_IBM_RUNTIME_LOG_LEVEL=DEBUG: makes the IBM library log its requests in full")
+    if found:
+        sys.exit("STOP: these settings are present in this window's environment:\n" + "\n".join(found) +
+                 "\nRemove them (or open a new window without them) and run again. Nothing was asked for or sent.")
+
+
+SAVED_ACCOUNTS = os.path.join(os.path.expanduser("~"), ".qiskit", "qiskit-ibm.json")   # IBM's library's file
+
+
+def warn_saved_account():
+    """The runner never uses a saved account; if one exists, say that it holds a key in plain text. The file is
+    read directly: asking IBM's library would create an empty one."""
+    try:
+        with open(SAVED_ACCOUNTS, encoding="utf-8") as f:
+            saved = bool(json.load(f))
+    except Exception:
+        saved = os.path.exists(SAVED_ACCOUNTS) and os.path.getsize(SAVED_ACCOUNTS) > 2
+    if saved:
+        print(f"WARNING: an IBM account is saved on this computer ({SAVED_ACCOUNTS}). It holds an API key in plain\n"
+              "text. This runner never uses it. Delete that file, then delete that key on IBM's API keys page.\n")
+
+
+def read_instance(instance=None):
+    """The Open Plan instance's CRN, from --instance or typed in. A CRN is an address, not a password."""
+    if not instance:
+        try:
+            instance = input("Open Plan instance CRN (the crn:v1:... string on IBM's Instances page): ")
+        except (EOFError, KeyboardInterrupt):
+            sys.exit("\nNo CRN given. Nothing was sent.")
+    crn = instance.strip()
+    if not crn.startswith(CRN_PREFIX):
+        sys.exit(f"STOP: that is not an IBM Quantum instance CRN (it must start with {CRN_PREFIX}).\n"
+                 "Copy it from the Instances page on quantum.cloud.ibm.com. Nothing was sent.")
+    return crn
+
+
+def read_key():
+    """Ask for the API key at a hidden prompt. It stays in this run's memory only: never saved, printed or logged."""
+    import getpass, warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)     # a window that cannot hide input: refuse
+        try:
+            key = getpass.getpass("Paste your IBM API key, then press Enter (nothing appears as you paste): ")
+        except getpass.GetPassWarning:
+            sys.exit("STOP: this window cannot hide what you type, so the key was not asked for. Run the command in\n"
+                     "Command Prompt, PowerShell or Terminal. Nothing was sent.")
+        except (EOFError, KeyboardInterrupt):
+            sys.exit("\nNo key given. Nothing was sent.")
+    key = key.strip()
+    if not key or any(c.isspace() for c in key):
+        sys.exit("STOP: that is not an API key (it is empty or has spaces in it). Nothing was sent.")
+    return key
 
 
 def connect(instance=None):
-    """Return (service, info). Refuse anything that is not an explicit Open Plan instance."""
+    """Return (service, info). Refuse anything that is not an explicit Open Plan instance.
+
+    The API key is asked for at a hidden prompt on every run and passed straight to IBM's library; it is never
+    written to disk. A saved account, if any, is never read."""
     check_versions()
+    check_environment()
     from qiskit_ibm_runtime import QiskitRuntimeService
-    if not QiskitRuntimeService.saved_accounts():
-        sys.exit("No saved IBM account. Run once in Python:\n  from qiskit_ibm_runtime import QiskitRuntimeService\n"
-                 "  QiskitRuntimeService.save_account(channel='ibm_quantum_platform', token='<API key>',\n"
-                 "                                    instance='<Open Plan instance CRN>', set_as_default=True)")
-    probe = QiskitRuntimeService(instance=instance) if instance else QiskitRuntimeService()
-    crn = instance or probe.active_account().get("instance")
-    if not crn:
-        sys.exit("STOP: the saved account names no instance. Without one, IBM may pick any instance on your\n"
-                 "account, including a paid one. Save the account again with instance='<Open Plan CRN>'.")
-    entry = next((i for i in probe.instances() if i.get("crn") == crn), None)
+    warn_saved_account()
+    crn = read_instance(instance)
+    key = read_key()
+    _SECRETS.append(key)
+    try:
+        service = QiskitRuntimeService(channel="ibm_quantum_platform", token=key, instance=crn)
+    except Exception as e:
+        sys.exit(f"STOP: IBM did not accept this key and instance ({type(e).__name__}: {scrub(str(e))[:300]}).\n"
+                 "Check that the key is current and that the CRN is the Open Plan instance's. Nothing was sent.")
+    del key
+    entry = next((i for i in service.instances() if i.get("crn") == crn), None)
     if entry is None:
-        sys.exit("STOP: the account's instance was not found among this account's instances. The account must be\n"
-                 "saved with the instance's CRN (the long 'crn:v1:...' string on IBM's Instances page), not its name.\n"
-                 "Nothing was sent.")
+        sys.exit("STOP: this instance was not found among this account's instances. Use the instance's CRN (the long\n"
+                 "'crn:v1:...' string on IBM's Instances page), not its name. Nothing was sent.")
     plan, pricing = str(entry.get("plan", "")), str(entry.get("pricing_type", ""))
     print(f"instance: {entry.get('name')}  plan: {plan!r}  pricing: {pricing!r}")
     if "open" not in plan.lower() or pricing.strip().lower() != "free":
         sys.exit("STOP: this instance is not confirmed as the free Open Plan (plan name must contain 'Open' and\n"
                  "pricing must be 'free'). Nothing was sent. Do not work around this check.")
-    return QiskitRuntimeService(instance=crn), {"instance_name": entry.get("name"), "plan": plan, "pricing_type": pricing}
+    return service, {"instance_name": entry.get("name"), "plan": plan, "pricing_type": pricing}
 
 
 def usage(service, when=""):
@@ -188,7 +273,7 @@ def ledger_add(args, **entry):
     os.makedirs(out_dir(args), exist_ok=True)
     entry["utc"] = datetime.now(timezone.utc).isoformat()
     with open(ledger_path(args), "a") as f:
-        f.write(json.dumps(entry) + "\n")
+        f.write(scrub(json.dumps(entry)) + "\n")
 
 
 def attempts(args, kind, part=None):
@@ -357,7 +442,7 @@ def save_raw(name, job_id, result, args):
         with open(path, "wb") as f:
             pickle.dump(result, f)
     except Exception as e:
-        print(f"could not save the raw results ({e})")
+        print(f"could not save the raw results ({scrub(str(e))})")
         return None
     print(f"raw results saved: {path}")
     return path
@@ -369,7 +454,7 @@ def save(name, record, args):
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     path = os.path.join(d, f"{name}_{record['backend']}_{stamp}.json")
     with open(path, "w") as f:
-        json.dump(record, f, indent=1)
+        f.write(scrub(json.dumps(record, indent=1)))
     print(f"raw data saved: {path}")
     return path
 
@@ -418,7 +503,7 @@ def mode_check(args):
     print(f"short-gap test: {[two_qubit_count(c) for c in gap_circs]} two-qubit gates, all on qubits {q2}")
     print("  (placements shown are for today's calibration; each real job is placed again when it is sent)")
     done = [e for e in ledger(args) if e.get("status") == "done"]
-    print(f"ledger: {len(done)} finished real jobs: " + ", ".join(f"{e['kind']} {e['utc'][:10]}" for e in done))
+    print(f"ledger: {len(done)} finished {'rehearsal' if args.fake else 'real'} jobs: " + ", ".join(f"{e['kind']} {e['utc'][:10]}" for e in done))
     print(f"plan: {PLAN_NAME} sha256 {plan_hash()[:16]}...  Nothing was sent.")
 
 
@@ -437,7 +522,9 @@ def mode_cost(args):
         job = s.run([(c, None, COST_SHOTS) for c in circs])
     except Exception as e:
         ledger_add(args, kind="cost", status="refused", error=str(e)[:300])
-        sys.exit(f"IBM did not accept the cost check ({e}). Nothing ran. Report this before changing any setting.")
+        sys.exit(f"IBM did not confirm the cost check ({e}). If the connection broke, it may still have reached IBM\n"
+                 f"(at most {COST_CAP} s, free): check the Workloads page before trying again, and report this before\n"
+                 f"changing any setting.")
     ledger_add(args, kind="cost", status="sent", job_id=job.job_id())
     print(f"job {job.job_id()} sent; waiting...")
     res = job.result()
@@ -580,7 +667,7 @@ def finish(args, job, kind, part, meta, info=None, attempt=None):
     try:
         (analyse_null if kind == "null" else analyse_gap)(rec)
     except Exception as e:
-        print(f"The analysis failed ({e}), but the data are saved: {path}\nRun:  python run_hardware.py analyse {path}")
+        print(f"The analysis failed ({scrub(str(e))}), but the data are saved: {path}\nRun:  python run_hardware.py analyse {path}")
     return rec
 
 
@@ -792,11 +879,20 @@ def main():
     ap.add_argument("file", nargs="?", help="JOB_ID for retrieve, ATTEMPT for link, unlink and nodata, FILE.json for analyse")
     ap.add_argument("job", nargs="?", help="JOB_ID for link")
     ap.add_argument("--part", type=int, help="short-gap part: 1 (gaps 0, 300 us) or 2 (gaps 20, 100 us)")
-    ap.add_argument("--instance", help="Open Plan instance CRN (otherwise the saved account's instance)")
+    ap.add_argument("--instance", help="Open Plan instance CRN (otherwise it is asked for)")
     ap.add_argument("--fake", action="store_true", help="rehearse on IBM's simulated chip, locally, at no cost")
     ap.add_argument("--fake-remaining", type=float, default=FREE_SECONDS, help=argparse.SUPPRESS)
     ap.add_argument("--fake-consumed", type=float, default=0.0, help=argparse.SUPPRESS)
     a = ap.parse_args()
+    try:
+        _dispatch(a)
+    except SystemExit as e:                       # every stop message passes through scrub before it is shown
+        if isinstance(e.code, str):
+            raise SystemExit(scrub(e.code)) from None
+        raise
+
+
+def _dispatch(a):
     {"check": mode_check, "cost": mode_cost, "null": mode_null, "shortgap": mode_gap,
      "retrieve": mode_retrieve, "link": mode_link, "unlink": mode_unlink, "nodata": mode_nodata, "analyse": mode_analyse}[a.mode](a)
 
