@@ -46,8 +46,8 @@ def fake_runtime(monkeypatch):
     monkeypatch.setattr(getpass, "getpass", lambda prompt="": KEY)
     monkeypatch.setattr(builtins, "input", lambda prompt="": crn("typed"))
     import os
-    for k in list(RH.RISKY_ENV) + ["QISKIT_IBM_RUNTIME_LOG_LEVEL"] + list(RH.SDK_ENV) + \
-            [k for k in os.environ if k.upper().startswith(RH.SDK_SERVICES)]:
+    for k in [k for k in os.environ if k.upper() in set(RH.RISKY_ENV) | set(RH.SDK_ENV) | set(RH.PROXY_ENV) |
+              {"QISKIT_IBM_RUNTIME_LOG_LEVEL"} or k.upper().startswith(RH.SDK_SERVICES)]:
         monkeypatch.delenv(k, raising=False)
 
 
@@ -86,12 +86,15 @@ def test_saved_account_is_never_used_and_is_reported(tmp_path, monkeypatch, caps
                                      ("QISKIT_IBM_RUNTIME_LOG_LEVEL", "debug"),
                                      ("GLOBAL_CATALOG_URL", "https://example.com"), ("GLOBAL_SEARCH_URL", "x"),
                                      ("GLOBAL_CATALOG_DISABLE_SSL", "true"), ("RESOURCE_CONTROLLER_URL", "x"),
-                                     ("IBM_CREDENTIALS_FILE", "c.env"), ("VCAP_SERVICES", "{}")])
+                                     ("IBM_CREDENTIALS_FILE", "c.env"), ("VCAP_SERVICES", "{}"),
+                                     ("REQUESTS_CA_BUNDLE", "ca.pem"), ("CURL_CA_BUNDLE", "ca.pem"),
+                                     ("SSLKEYLOGFILE", "keys.txt"), ("requests_ca_bundle", "ca.pem"),
+                                     ("sslkeylogfile", "keys.txt")])
 def test_risky_environment_stops_before_the_key_is_asked(monkeypatch, var, val):
     monkeypatch.setenv(var, val)
     import getpass
     monkeypatch.setattr(getpass, "getpass", lambda prompt="": pytest.fail("the key was asked for"))
-    with pytest.raises(SystemExit, match=var):
+    with pytest.raises(SystemExit, match=var.upper() if var.islower() else var):
         RH.connect()
     assert FakeQRS.constructed_with == []
 
@@ -108,21 +111,33 @@ def test_window_that_cannot_hide_input_is_refused(monkeypatch):
     assert FakeQRS.constructed_with == []
 
 
-@pytest.mark.parametrize("bad", ["", "my key with spaces"])
-def test_empty_or_spaced_key_is_refused(monkeypatch, bad):
+@pytest.mark.parametrize("bad", ["", "my key with spaces", 'k"ey', "k\\ey", "kéy", "key/plus+"])
+def test_empty_spaced_or_odd_key_is_refused(monkeypatch, bad):
     import getpass
     monkeypatch.setattr(getpass, "getpass", lambda prompt="": bad)
-    with pytest.raises(SystemExit, match="not an API key"):
+    with pytest.raises(SystemExit, match="not an IBM API key"):
         RH.connect()
     assert FakeQRS.constructed_with == []
 
 
 @pytest.mark.parametrize("bad", ["open-1", "crn:v1:staging:public:quantum-computing:us-east:a/x:y::",
-                                 "crn:v1:bluemix:public:other-service:us-east:a/x:y::"])
-def test_only_a_public_quantum_crn_is_accepted(bad):
-    with pytest.raises(SystemExit, match="not an IBM Quantum instance CRN"):
+                                 "crn:v1:bluemix:public:other-service:us-east:a/x:y::",
+                                 "crn:v1:bluemix:public:quantum-computing:eu-de:a/x:y::",
+                                 "crn:v1:bluemix:public:quantum-computing:evil.example#:a/x:y::",
+                                 "crn:v1:bluemix:public:quantum-computing:us-east:a/x:y::extra",
+                                 "crn:v1:bluemix:public:quantum-computing:us-east:a/x:y/../z::"])
+def test_only_a_public_us_east_quantum_crn_is_accepted(bad):
+    with pytest.raises(SystemExit, match="not an Open Plan instance CRN"):
         RH.connect(bad)
     assert FakeQRS.constructed_with == []
+
+
+def test_key_pasted_at_the_crn_prompt_is_flagged(monkeypatch):
+    import builtins
+    monkeypatch.setattr(builtins, "input", lambda prompt="": KEY)
+    with pytest.raises(SystemExit) as e:
+        RH.connect()
+    assert "delete that key" in str(e.value) and KEY not in str(e.value)
 
 
 def test_ibm_refusal_stops_cleanly():
@@ -655,3 +670,78 @@ def test_unexpected_error_traceback_is_scrubbed(monkeypatch, capsys):
         RH.main()
     err = capsys.readouterr().err
     assert KEY not in err and "<key>" in err and "RuntimeError" in err
+
+
+def test_proxy_alone_is_allowed_and_mentioned_without_its_address(monkeypatch, capsys):
+    monkeypatch.setenv("HTTPS_PROXY", "http://user:secret@proxy.example:8080")
+    FakeQRS.instance_list = [{"crn": crn("typed"), "name": "free", "plan": "open", "pricing_type": "free"}]
+    RH.connect()
+    out = capsys.readouterr().out
+    assert "proxy is set (HTTPS_PROXY)" in out and "secret" not in out
+
+
+def test_saved_account_contents_are_never_opened(tmp_path, monkeypatch):
+    f = tmp_path / "qiskit-ibm.json"
+    f.write_text('{"default": {"token": "old"}}')
+    monkeypatch.setattr(RH, "SAVED_ACCOUNTS", str(f))
+    opened = []
+    real_open = open
+    monkeypatch.setattr("builtins.open", lambda p, *a, **k: (opened.append(str(p)), real_open(p, *a, **k))[1])
+    FakeQRS.instance_list = [{"crn": crn("typed"), "name": "free", "plan": "open", "pricing_type": "free"}]
+    RH.connect()
+    assert str(f) not in opened
+
+
+def test_unreachable_ibm_is_not_called_a_rejected_key():
+    FakeQRS.raise_with = "Unable to retrieve instances."
+    with pytest.raises(SystemExit, match="could not be reached, or did not accept"):
+        RH.connect()
+
+
+def test_ctrl_c_stops_without_a_traceback(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["run_hardware.py", "analyse"])
+
+    def interrupted(a):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(RH, "_dispatch", interrupted)
+    with pytest.raises(SystemExit, match="Interrupted. Nothing more will be sent"):
+        RH.main()
+    assert "Traceback" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("pad", [0, 250, 280, 290, 299, 320])
+def test_key_never_partly_reaches_the_ledger_whatever_its_position(tmp_path, monkeypatch, pad):
+    """Every cut of an error text happens after the key is blanked (audit of 0bb12f5, finding 4)."""
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    monkeypatch.setattr(RH, "_SECRETS", [KEY])
+    args = types.SimpleNamespace(fake=False, instance=None)
+
+    class Job:
+        def job_id(self):
+            return "job-1"
+
+        def result(self):
+            raise RuntimeError("x" * pad + KEY + " tail")
+
+        def status(self):
+            return "RUNNING"
+
+    class Sampler:
+        def run(self, pubs):
+            raise RuntimeError("x" * pad + KEY + " tail")
+    monkeypatch.setattr(RH, "setup", lambda a, chip=None: (None, types.SimpleNamespace(name="ibm_x"), {}))
+    monkeypatch.setattr(RH, "usage", lambda s, when="": (600, 0))
+    monkeypatch.setattr(RH, "compile_same_layout", lambda b, c: (c, [0]))
+    monkeypatch.setattr(RH, "confirm", lambda text, a: None)
+    monkeypatch.setattr(RH, "sampler_for", lambda b, cap: Sampler())
+    with pytest.raises(SystemExit):
+        RH.mode_cost(args)                                          # "refused"
+    with pytest.raises(SystemExit):
+        RH.finish(args, Job(), "null", None, {}, attempt="a1")      # "failed"
+    Job.status = lambda self: "ERROR"
+    with pytest.raises(SystemExit):
+        RH.finish(args, Job(), "null", None, {}, attempt="a2")      # "nodata"
+    text = (tmp_path / "ledger.jsonl").read_text()
+    assert text.count("\n") == 4
+    for i in range(0, len(KEY) - 7):
+        assert KEY[i:i + 8] not in text, f"key fragment at {i} reached the ledger"

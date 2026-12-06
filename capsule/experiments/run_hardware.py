@@ -27,13 +27,13 @@ Safeguards (each one stops the script before anything is sent):
   6. Nothing is sent until you type YES after seeing the chip, the shots and the projected time.
 
 Your API key is never saved. Every real run asks for it at a hidden prompt and passes it straight to IBM's library,
-which keeps it in memory until the run ends; a saved account (the .qiskit folder) is never read. The run stops before
+which keeps it in memory until the run ends; a saved account (the .qiskit folder) is never used. The run stops before
 asking if a setting in the environment could send the key elsewhere, log it, or skip the plan check.
 
 Add --fake to rehearse any mode locally on IBM's simulated Heron chip (no account, no cost). Rehearsal
 files go to logs/hardware/rehearsal/, which git ignores; a real run never reads them.
 """
-import argparse, hashlib, json, os, sys, time
+import argparse, hashlib, json, os, re, sys, time
 from datetime import datetime, timedelta, timezone
 import numpy as np
 
@@ -95,8 +95,16 @@ RISKY_ENV = {
     "QISKIT_IBM_RUNTIME_LOG_FILE": "makes the IBM library write its log, which can include sign-in details, to a file",
     "QISKIT_FUNCTIONS_EXPERIMENTAL": "makes the IBM library skip the plan and pricing lookup this runner relies on",
     "QISKIT_IBM_TOKEN": "keeps an API key in an environment variable, where other programs can read it",
+    "REQUESTS_CA_BUNDLE": "replaces the certificates that prove a site is IBM's: whoever controls it can read the key",
+    "CURL_CA_BUNDLE": "replaces the certificates that prove a site is IBM's: whoever controls it can read the key",
+    "SSLKEYLOGFILE": "writes the encryption secrets of every connection, the key's included, to a file",
 }
+PROXY_ENV = ("HTTPS_PROXY", "ALL_PROXY")      # harmless with TLS intact (the risky ones above), but worth saying
 CRN_PREFIX = "crn:v1:bluemix:public:quantum-computing:"     # IBM Quantum instances on IBM's public cloud
+# Open Plan instances exist only in us-east (IBM's plans overview). The account and instance parts are letters, digits
+# and dashes; a stricter check also keeps the region, which becomes part of the host name, from being anything else.
+CRN_PATTERN = re.compile(re.escape(CRN_PREFIX) + r"us-east:a/[A-Za-z0-9]+:[A-Za-z0-9-]+::")
+KEY_PATTERN = re.compile(r"[A-Za-z0-9_-]+")   # IBM API keys use these characters only (URL-safe)
 _SECRETS = []                 # this run's API key, held only so that it can be blanked out of anything written
 
 
@@ -117,7 +125,8 @@ SDK_FILE = "ibm-credentials.env"
 
 def check_environment():
     """Refuse to ask for the key while a setting is present that could leak it or bypass a check."""
-    found = [f"  {k}: {why}" for k, why in RISKY_ENV.items() if os.environ.get(k)]
+    present = {k.upper() for k, v in os.environ.items() if v}                 # names in any case (Windows: upper)
+    found = [f"  {k}: {why}" for k, why in RISKY_ENV.items() if k in present]
     why_sdk = "gives IBM's cloud SDK another address or settings for the instance and plan lookups"
     found += [f"  {k}: {why_sdk}" for k in sorted(os.environ)
               if k in SDK_ENV or any(k.upper().startswith(p) for p in SDK_SERVICES)]
@@ -129,19 +138,22 @@ def check_environment():
     if found:
         sys.exit("STOP: these settings are present in this window's environment:\n" + "\n".join(found) +
                  "\nRemove them (or open a new window without them) and run again. Nothing was asked for or sent.")
+    proxies = [k for k in PROXY_ENV if k in present]
+    if proxies:
+        print(f"NOTE: a proxy is set ({', '.join(proxies)}). The connection to IBM stays encrypted through it, and the\n"
+              "certificate checks are IBM's own, so the proxy cannot read the key.\n")
 
 
 SAVED_ACCOUNTS = os.path.join(os.path.expanduser("~"), ".qiskit", "qiskit-ibm.json")   # IBM's library's file
 
 
 def warn_saved_account():
-    """The runner never uses a saved account; if one exists, say that it holds a key in plain text. The file is
-    read directly: asking IBM's library would create an empty one."""
+    """The runner never uses a saved account; if one exists, say that it holds a key in plain text. Only the file's
+    size is looked at, never its contents (asking IBM's library would create an empty file; an empty one is '{}')."""
     try:
-        with open(SAVED_ACCOUNTS, encoding="utf-8") as f:
-            saved = bool(json.load(f))
-    except Exception:
-        saved = os.path.exists(SAVED_ACCOUNTS) and os.path.getsize(SAVED_ACCOUNTS) > 2
+        saved = os.path.getsize(SAVED_ACCOUNTS) > 2
+    except OSError:
+        saved = False
     if saved:
         print(f"WARNING: an IBM account is saved on this computer ({SAVED_ACCOUNTS}). It holds an API key in plain\n"
               "text. This runner never uses it. Delete that file, then delete that key on IBM's API keys page.\n")
@@ -155,9 +167,12 @@ def read_instance(instance=None):
         except (EOFError, KeyboardInterrupt):
             sys.exit("\nNo CRN given. Nothing was sent.")
     crn = instance.strip()
-    if not crn.startswith(CRN_PREFIX):
-        sys.exit(f"STOP: that is not an IBM Quantum instance CRN (it must start with {CRN_PREFIX}).\n"
-                 "Copy it from the Instances page on quantum.cloud.ibm.com. Nothing was sent.")
+    if not CRN_PATTERN.fullmatch(crn):
+        pasted_key = "" if crn.startswith("crn:") else (
+            "\nIf you pasted your API key here by mistake, it was shown on screen: delete that key on IBM's API keys\n"
+            "page and create a new one.")
+        sys.exit(f"STOP: that is not an Open Plan instance CRN (it must look like {CRN_PREFIX}us-east:a/...::).\n"
+                 f"Copy it from the Instances page on quantum.cloud.ibm.com. Nothing was sent.{pasted_key}")
     return crn
 
 
@@ -174,8 +189,9 @@ def read_key():
         except (EOFError, KeyboardInterrupt):
             sys.exit("\nNo key given. Nothing was sent.")
     key = key.strip()
-    if not key or any(c.isspace() for c in key):
-        sys.exit("STOP: that is not an API key (it is empty or has spaces in it). Nothing was sent.")
+    if not KEY_PATTERN.fullmatch(key):
+        sys.exit("STOP: that is not an IBM API key (it is empty, or has characters other than letters, digits, - and _).\n"
+                 "Nothing was sent.")
     return key
 
 
@@ -194,8 +210,9 @@ def connect(instance=None):
     try:
         service = QiskitRuntimeService(channel="ibm_quantum_platform", token=key, instance=crn)
     except Exception as e:
-        sys.exit(f"STOP: IBM did not accept this key and instance ({type(e).__name__}: {scrub(str(e))[:300]}).\n"
-                 "Check that the key is current and that the CRN is the Open Plan instance's. Nothing was sent.")
+        sys.exit(f"STOP: IBM could not be reached, or did not accept this key and instance ({type(e).__name__}: "
+                 f"{scrub(str(e))[:300]}).\nCheck the internet connection, that the key is current and that the CRN "
+                 "is the Open Plan instance's. Nothing was sent.")
     del key
     entry = next((i for i in service.instances() if i.get("crn") == crn), None)
     if entry is None:
@@ -535,7 +552,7 @@ def mode_cost(args):
     try:
         job = s.run([(c, None, COST_SHOTS) for c in circs])
     except Exception as e:
-        ledger_add(args, kind="cost", status="refused", error=str(e)[:300])
+        ledger_add(args, kind="cost", status="refused", error=scrub(str(e))[:300])
         sys.exit(f"IBM did not confirm the cost check ({e}). If the connection broke, it may still have reached IBM\n"
                  f"(at most {COST_CAP} s, free): check the Workloads page before trying again, and report this before\n"
                  f"changing any setting.")
@@ -548,7 +565,7 @@ def mode_cost(args):
             if not counts_from(res[i], NULL.build(arm)):
                 raise ValueError("no counts")
     except Exception as e:
-        ledger_add(args, kind="cost", status="unreadable", job_id=job.job_id(), error=str(e)[:300])
+        ledger_add(args, kind="cost", status="unreadable", job_id=job.job_id(), error=scrub(str(e))[:300])
         sys.exit(f"STOP: the cost check's results came back in a form this runner cannot read ({e}).\n"
                  f"No test will run until this is fixed (no cost was recorded). Report this before going on.")
     used = job_seconds(job, wait=not args.fake)
@@ -625,10 +642,10 @@ def finish(args, job, kind, part, meta, info=None, attempt=None):
             pass
         if state.upper().endswith(("CANCELLED", "ERROR")):
             ledger_add(args, kind=kind, part=part, attempt=attempt, status="nodata", job_id=jid, ibm_status=state,
-                       error=str(e)[:300])
+                       error=scrub(str(e))[:300])
             sys.exit(f"IBM reports the job {state} with no result ({e}). It used this window; under addendum B the\n"
                      f"same test is sent again in the next allowed window. Nothing more will be sent now.")
-        ledger_add(args, kind=kind, part=part, attempt=attempt, status="failed", job_id=jid, error=str(e)[:300])
+        ledger_add(args, kind=kind, part=part, attempt=attempt, status="failed", job_id=jid, error=scrub(str(e))[:300])
         sys.exit(f"The job's outcome is not known here ({e}). It may still complete on IBM. Nothing more will be\n"
                  f"sent, and this test will not be sent again until it is resolved. Later, run:\n"
                  f"  python run_hardware.py retrieve {jid}")
@@ -659,7 +676,7 @@ def finish(args, job, kind, part, meta, info=None, attempt=None):
         try:
             entry["counts"] = counts_from(res[i], circuits[(g, a)])
         except Exception as e:                       # keep going: the other pubs are still data
-            entry["counts"], entry["error"] = {}, str(e)[:200]
+            entry["counts"], entry["error"] = {}, scrub(str(e))[:200]
         rec["pubs"].append(entry)
     readable = sum(1 for p in rec["pubs"] if p["counts"])
     rec["pubs_readable"], rec["raw_file"] = readable, (os.path.basename(raw) if raw else None)
@@ -904,6 +921,9 @@ def main():
         if isinstance(e.code, str):
             raise SystemExit(scrub(e.code)) from None
         raise
+    except KeyboardInterrupt:                     # Ctrl-C: no traceback, and say what to do next
+        raise SystemExit("\nInterrupted. Nothing more will be sent. If a job was already sent, it still runs on IBM:\n"
+                         "run the same command again later and it will say what to resolve first.") from None
     except Exception:                             # so does any unexpected error, traceback included
         import traceback
         sys.stderr.write(scrub(traceback.format_exc()))

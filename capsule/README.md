@@ -157,7 +157,7 @@ pip install --require-hashes --only-binary :all: -r experiments/requirements-ibm
 ```
 
 Every file is checked against the SHA-256 hash PyPI publishes for it, so a tampered package is refused (Python 3.12
-to 3.14). Tested with Python 3.13, qiskit 2.6.2, qiskit-aer 0.18.4, qiskit-ibm-runtime 0.52.1, numpy 2.5.3 and scipy 1.18.1. A real
+to 3.14; 38 packages, plus `sspilib` on Windows only). Tested with Python 3.13, qiskit 2.6.2, qiskit-aer 0.18.4, qiskit-ibm-runtime 0.52.1, numpy 2.5.3 and scipy 1.18.1. A real
 run of `run_hardware.py` refuses any other version of the Qiskit packages listed there
 ([experiments/requirements-ibm.txt](experiments/requirements-ibm.txt)), because IBM's API changes between releases.
 
@@ -218,17 +218,25 @@ One-time setup, before window 1:
    is an address, not a password.
 3. Install the pinned packages (above).
 
-Your API key is never saved. Each real command asks for the CRN (or takes `--instance CRN`) and then for the key at a
-hidden prompt; nothing appears as you paste it. The key goes straight to IBM's library for that run only, and is never
-written to disk, printed or logged. Do not use `save_account`: it stores the key in plain text. The runner stops before
-asking for the key if a setting in the environment could send the key elsewhere, log it or skip the plan check
-(`IAM_URL`, `QISKIT_IBM_RUNTIME_LOG_FILE`, `QISKIT_FUNCTIONS_EXPERIMENTAL`, `QISKIT_IBM_TOKEN`, or
-`QISKIT_IBM_RUNTIME_LOG_LEVEL=DEBUG`, any `GLOBAL_SEARCH*`, `GLOBAL_CATALOG*` or `RESOURCE_CONTROLLER*` setting,
-`IBM_CREDENTIALS_FILE`, `VCAP_SERVICES`, or an `ibm-credentials.env` file in the current or home folder: IBM's cloud SDK
-takes addresses for the plan lookup from these), and it says so if an old saved account exists. IBM's library prints "Loading
-account with the given token. A saved account will not be used."; that is expected. The safest habit is to create a
-key on the IBM Quantum Platform dashboard just before a window's commands and delete it on IBM's API keys page once
-a window's commands have finished (`retrieve`, if ever needed, works with a new key).
+Your API key is never saved. The commands that contact IBM (`check`, `cost`, `null`, `shortgap`, `retrieve`) ask for
+the CRN (or take `--instance CRN`) and then for the key at a hidden prompt; nothing appears as you paste it. The key
+goes straight to IBM's library for that run only, and is never written to disk, printed or logged. Do not use
+`save_account`: it stores the key in plain text. A saved account is never used; the runner only checks whether that
+file exists, without opening it, and warns if it does.
+
+The runner stops before asking for the key if a setting in the environment could send the key elsewhere, expose it,
+weaken the certificate checks or skip the plan check: `IAM_URL`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `SSLKEYLOGFILE`,
+`QISKIT_IBM_RUNTIME_LOG_FILE`, `QISKIT_IBM_RUNTIME_LOG_LEVEL=DEBUG`, `QISKIT_FUNCTIONS_EXPERIMENTAL`, `QISKIT_IBM_TOKEN`,
+any `GLOBAL_SEARCH*`, `GLOBAL_CATALOG*` or `RESOURCE_CONTROLLER*` setting, `IBM_CREDENTIALS_FILE`, `VCAP_SERVICES`, or an
+`ibm-credentials.env` file in the current or home folder (IBM's cloud SDK takes addresses for the plan lookup from
+these). A proxy on its own is allowed and mentioned: the connection stays encrypted end to end through it. The CRN must
+be a us-east one (Open Plan instances exist only there), and the key may contain only letters, digits, `-` and `_`.
+If you paste the key at the CRN prompt by mistake, it shows on screen: delete that key on IBM's API keys page.
+IBM's library prints "Loading account with the given token. A saved account will not be used."; that is expected.
+
+The safest habit is to create a key on the IBM Quantum Platform dashboard just before a window's commands and delete it
+on IBM's API keys page once they have finished (`retrieve`, if ever needed, works with a new key). IBM's optional
+promotion of extra free minutes is not needed for these tests and has not been tried with the runner.
 
 Then, from `experiments/`, start with the check, which sends nothing:
 
