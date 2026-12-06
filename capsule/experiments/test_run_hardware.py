@@ -42,7 +42,7 @@ def fake_runtime(monkeypatch):
     monkeypatch.setitem(sys.modules, "qiskit_ibm_runtime", mod)
     monkeypatch.setattr(RH, "check_versions", lambda: None)      # tested separately below
     FakeQRS.accounts, FakeQRS.instance_list, FakeQRS.constructed_with, FakeQRS.raise_with = {}, [], [], None
-    monkeypatch.setattr(RH, "_RUN", {"sending": None, "sent": []})
+    monkeypatch.setattr(RH, "_RUN", {"sending": None, "attempt": None, "sent": [], "result": None, "file": None})
     import getpass, builtins
     monkeypatch.setattr(getpass, "getpass", lambda prompt="": KEY)
     monkeypatch.setattr(builtins, "input", lambda prompt="": crn("typed"))
@@ -791,15 +791,72 @@ def test_key_never_partly_reaches_unreadable_entries_or_saved_json(tmp_path, mon
 
 def test_ctrl_c_message_says_exactly_what_to_do():
     assert "Nothing was sent to IBM in this run" in RH.interrupted_message()
+    RH._RUN["sent"].append(("cost", "job-C"))
+    m = RH.interrupted_message()
+    assert "Cost check job job-C" in m and "still runs" not in m
     RH._RUN["sent"].append(("null", "job-T"))
     m = RH.interrupted_message()
     assert "retrieve job-T" in m and "Do not send the test again" in m
-    RH._RUN["sent"].append(("cost", "job-C"))
-    assert "Cost check job job-C" in RH.interrupted_message()
-    RH._RUN["sending"] = "null"
-    assert "never received a job ID" in RH.interrupted_message()
+    RH._RUN["sending"], RH._RUN["attempt"] = "null", "20261206T104600-abc123"
+    m = RH.interrupted_message()
+    assert "link 20261206T104600-abc123 JOB_ID" in m and "nodata 20261206T104600-abc123" in m
     RH._RUN["sending"] = "cost"
     assert "may have reached IBM" in RH.interrupted_message()
+    RH._RUN["result"] = "job-T"                                    # job.result() returned, not yet recorded
+    m = RH.interrupted_message()
+    assert "has finished on IBM" in m and "retrieve job-T" in m and "still runs" not in m
+    RH._RUN["file"] = "/x/null_ibm_x_1.json"                       # "done" is in the ledger
+    m = RH.interrupted_message()
+    assert "analyse /x/null_ibm_x_1.json" in m and "retrieve" not in m
+
+
+def _stub_send(monkeypatch, tmp_path, interrupt_at):
+    """A stubbed real null send that raises KeyboardInterrupt at one stage (as the auditor's harness does)."""
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    args = types.SimpleNamespace(fake=False, instance=None)
+
+    class Job:
+        def job_id(self):
+            return "job-K"
+
+        def result(self):
+            if interrupt_at == "result":
+                raise KeyboardInterrupt
+            return [object()] * 2
+
+    class Sampler:
+        def run(self, pubs):
+            if interrupt_at == "send":
+                raise KeyboardInterrupt
+            return Job()
+    monkeypatch.setattr(RH, "usage", lambda s, when="": (600, 0))
+    monkeypatch.setattr(RH, "confirm", lambda text, a: None)
+    monkeypatch.setattr(RH, "sampler_for", lambda b, cap: Sampler())
+    monkeypatch.setattr(RH, "counts_from", lambda r, c: {"0 0 00 0 0": 1})
+    monkeypatch.setattr(RH, "job_seconds", lambda job, wait=True: (_ for _ in ()).throw(KeyboardInterrupt)
+                        if interrupt_at == "seconds" else float("nan"))
+    monkeypatch.setattr(RH, "analyse_null", lambda rec: (_ for _ in ()).throw(KeyboardInterrupt)
+                        if interrupt_at == "analysis" else None)
+    meta = dict(per_arm=RH.PUB_SHOTS, qubits=[0], two_qubit_gates={}, cost_job_id="c")
+    return args, lambda: RH.run_test(args, types.SimpleNamespace(name="ibm_x"), None, "null", "NULL", [], 10, meta)
+
+
+@pytest.mark.parametrize("stage,expect,refuse", [
+    ("send", "nodata ", "still runs"), ("result", "retrieve job-K", "analyse"),
+    ("seconds", "has finished on IBM", "still runs"), ("analysis", "analyse ", "retrieve")])
+def test_ctrl_c_at_each_stage_gives_a_command_that_works(tmp_path, monkeypatch, stage, expect, refuse):
+    args, send = _stub_send(monkeypatch, tmp_path, stage)
+    with pytest.raises(KeyboardInterrupt):
+        send()
+    m = RH.interrupted_message()
+    assert expect in m and refuse not in m
+    last = RH.ledger(args)[-1]
+    if stage == "send":                                             # the attempt in the message is the ledger's
+        assert last["status"] == "sending" and f"nodata {last['attempt']}" in m
+    if stage == "analysis":
+        assert last["status"] == "done" and last["file"] in m
+    lines = RH.unresolved_lines(args)                               # check shows the same unresolved send
+    assert (stage == "analysis") == (lines == [])
 
 
 def test_unfinished_cost_checks_are_mentioned_before_a_new_one(tmp_path, monkeypatch):
@@ -807,13 +864,21 @@ def test_unfinished_cost_checks_are_mentioned_before_a_new_one(tmp_path, monkeyp
     monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
     args = types.SimpleNamespace(fake=False)
     assert RH.unresolved_cost_note(args) == ""
+
+    def write(rows):
+        (tmp_path / "ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     rows = [{"kind": "cost", "status": "sending"}, {"kind": "cost", "status": "sent", "job_id": "C1"},
             {"kind": "cost", "status": "done", "job_id": "C1"},
             {"kind": "cost", "status": "sending"}, {"kind": "cost", "status": "sent", "job_id": "C2"},
-            {"kind": "cost", "status": "sending"}]
-    (tmp_path / "ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+            {"kind": "cost", "status": "sending"},
+            {"kind": "cost", "status": "sending"}, {"kind": "cost", "status": "refused", "error": "x"}]
+    write(rows)
     note = RH.unresolved_cost_note(args)
     assert "job C2" in note and "C1" not in note and "1 send(s) that never received a job ID" in note
+    assert "1 send(s) IBM did not confirm" in note
+    write(rows + [{"kind": "cost", "status": "sending"}, {"kind": "cost", "status": "sent", "job_id": "C3"},
+                  {"kind": "cost", "status": "done", "job_id": "C3"}])
+    assert RH.unresolved_cost_note(args) == ""                     # a finished cost check clears the note
 
 
 def test_system_proxy_settings_are_mentioned(monkeypatch, capsys):

@@ -106,7 +106,8 @@ CRN_PREFIX = "crn:v1:bluemix:public:quantum-computing:"     # IBM Quantum instan
 CRN_PATTERN = re.compile(re.escape(CRN_PREFIX) + r"us-east:a/[A-Za-z0-9]+:[A-Za-z0-9-]+::")
 KEY_PATTERN = re.compile(r"[A-Za-z0-9_-]+")   # IBM API keys use these characters only (URL-safe)
 _SECRETS = []                 # this run's API key, held only so that it can be blanked out of anything written
-_RUN = {"sending": None, "sent": []}   # what this run has sent, so that Ctrl-C can say exactly what to do next
+# What this run has sent and how far it got, so that Ctrl-C can say exactly what to do next.
+_RUN = {"sending": None, "attempt": None, "sent": [], "result": None, "file": None}
 
 
 def scrub(text):
@@ -534,6 +535,30 @@ def fit_gap(limit, per_shot, gaps):
 
 
 # ------------------------------------------------------------------------------------------- modes ---
+def unresolved_lines(args):
+    """Every send the ledger has not resolved, each with the command that resolves it (shown by check)."""
+    out = []
+    for kind, part in (("null", None), ("shortgap", 1), ("shortgap", 2)):
+        for att, last in attempts(args, kind, part).items():
+            if last["status"] in ("done", "nodata"):
+                continue
+            name = kind if part is None else f"{kind} part {part}"
+            jid = last.get("job_id")
+            if last["status"] == "unreadable":
+                todo = f"once the reading is fixed:  python run_hardware.py retrieve {jid}"
+            elif jid and last["status"] != "unlinked":
+                todo = f"python run_hardware.py retrieve {jid}"
+            else:
+                todo = (f"check IBM's Workloads page, then  python run_hardware.py link {att} JOB_ID  if a job is there,"
+                        f" or  python run_hardware.py nodata {att}  if none is")
+            out.append(f"UNRESOLVED: {name} attempt {att} ({last['status']}" + (f", job {jid}" if jid else "") +
+                       f"). Resolve with: {todo}")
+    note = unresolved_cost_note(args).strip()
+    if note:
+        out.append(note.replace("This would be a new, separate cost check.", "").strip())
+    return out
+
+
 def mode_check(args):
     service, backend, info = setup(args)
     rem, consumed = usage(service)
@@ -544,21 +569,28 @@ def mode_check(args):
     print("  (placements shown are for today's calibration; each real job is placed again when it is sent)")
     done = [e for e in ledger(args) if e.get("status") == "done"]
     print(f"ledger: {len(done)} finished {'rehearsal' if args.fake else 'real'} jobs: " + ", ".join(f"{e['kind']} {e['utc'][:10]}" for e in done))
+    for line in unresolved_lines(args):
+        print(line)
     print(f"plan: {PLAN_NAME} sha256 {plan_hash()[:16]}...  Nothing was sent.")
 
 
 def unresolved_cost_note(args):
-    """Earlier cost checks that were sent but never finished here (for example after Ctrl-C). Each may still have
-    used up to COST_CAP seconds of free time; a new cost check is a separate job."""
+    """Cost checks sent since the last one that finished here, which never finished themselves (Ctrl-C, a broken
+    connection, a send IBM did not confirm). Each may have used up to COST_CAP seconds of free time. Once a cost
+    check finishes, earlier ones no longer matter: IBM's own usage figure, which every test checks, includes them."""
     entries = [e for e in ledger(args) if e.get("kind") == "cost"]
+    last_done = max((i for i, e in enumerate(entries) if e.get("status") == "done"), default=-1)
+    entries = entries[last_done + 1:]
     finished = {e.get("job_id") for e in entries if e.get("status") in ("done", "unreadable")}
     jobs = [e["job_id"] for e in entries if e.get("status") == "sent" and e["job_id"] not in finished]
+    refused = sum(e.get("status") == "refused" for e in entries)
     no_id = (sum(e.get("status") == "sending" for e in entries) -
              sum(e.get("status") in ("sent", "refused") for e in entries))
-    if not jobs and no_id <= 0:
+    what = ([f"job {', '.join(jobs)}"] if jobs else []) + \
+           ([f"{no_id} send(s) that never received a job ID"] if no_id > 0 else []) + \
+           ([f"{refused} send(s) IBM did not confirm"] if refused else [])
+    if not what:
         return ""
-    what = ([f"job {', '.join(jobs)}"] if jobs else []) + ([f"{no_id} send(s) that never received a job ID"]
-                                                           if no_id > 0 else [])
     return (f"\nNOTE: earlier cost checks never finished here ({'; '.join(what)}). Each may have used up to {COST_CAP} s\n"
             f"of free time (check IBM's Workloads page). This would be a new, separate cost check.")
 
@@ -647,7 +679,7 @@ def run_test(args, backend, service, kind, label, pubs, est, meta, part=None):
     meta = dict(meta, cap=cap, projected=est, backend=getattr(backend, "name", "fake"))
     att = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + os.urandom(3).hex()
     ledger_add(args, kind=kind, part=part, attempt=att, status="sending", meta=meta)
-    _RUN["sending"] = kind
+    _RUN["sending"], _RUN["attempt"] = kind, att
     job = s.run(pubs)                     # if this raises, the "sending" entry still blocks the window (fail-safe)
     ledger_add(args, kind=kind, part=part, attempt=att, status="sent", job_id=job.job_id(), meta=meta)
     _RUN["sending"] = None
@@ -666,6 +698,7 @@ def finish(args, job, kind, part, meta, info=None, attempt=None):
     jid = job.job_id()
     try:
         res = job.result()
+        _RUN["result"] = jid
     except Exception as e:
         state = ""
         try:
@@ -724,6 +757,7 @@ def finish(args, job, kind, part, meta, info=None, attempt=None):
     ledger_add(args, kind=kind, part=part, attempt=attempt, status="done", job_id=jid, file=os.path.basename(path),
                raw_file=rec["raw_file"], chip_seconds=used if np.isfinite(used) else None,
                pubs_returned=rec["pubs_returned"], pubs_readable=readable)
+    _RUN["file"] = path
     if readable < rec["pubs_planned"]:
         print(f"PARTIAL DATA: {readable} of {rec['pubs_planned']} pubs came back readable ({rec['pubs_returned']} "
               f"returned); analysed as they are (addendum B, point 2). The test counts as completed.")
@@ -964,17 +998,27 @@ def main():
 def interrupted_message():
     """What Ctrl-C leaves behind in this run, and the one thing to do about it."""
     msg = "\nInterrupted. Nothing more will be sent."
-    if _RUN["sending"] == "cost":
+    if _RUN["file"]:                       # set only once "done" is in the ledger
+        msg += (f"\nTest job {_RUN['result']} has finished, and its result is saved and recorded; nothing is left to do with\n"
+                f"IBM. To see the analysis:  python run_hardware.py analyse {_RUN['file']}")
+    elif _RUN["result"]:
+        msg += (f"\nTest job {_RUN['result']} has finished on IBM, but its result was not recorded here yet. Record it with:\n"
+                f"  python run_hardware.py retrieve {_RUN['result']}     (free: it sends nothing). Do not send the test again.")
+    elif _RUN["sending"] == "cost":
         msg += (f"\nA cost check was being sent and may have reached IBM (at most {COST_CAP} s of free time). Check IBM's\n"
                 "Workloads page; the next cost check will mention it.")
     elif _RUN["sending"]:
-        msg += ("\nA test was being sent and never received a job ID. Run the same command again: it will stop and say\n"
-                "how to check IBM's Workloads page and record what happened (link or nodata).")
+        att = _RUN["attempt"]
+        msg += (f"\nA test was being sent (attempt {att}) and never received a job ID. It is not known whether it reached\n"
+                f"IBM. Check the Workloads page on IBM Quantum Platform for a job sent just now. Then:\n"
+                f"  if there is one:   python run_hardware.py link {att} JOB_ID   and then   retrieve JOB_ID\n"
+                f"  if there is none:  python run_hardware.py nodata {att}\n"
+                f"Do not send the test again until then (the runner will refuse).")
     elif _RUN["sent"]:
         kind, jid = _RUN["sent"][-1]
         if kind == "cost":
-            msg += (f"\nCost check job {jid} was sent and still runs on IBM (at most {COST_CAP} s of free time). No cost was\n"
-                    "recorded: run the cost check again when ready (it will mention this job).")
+            msg += (f"\nCost check job {jid} was sent (at most {COST_CAP} s of free time), but no cost was recorded. Run the\n"
+                    "cost check again when ready; it will mention this job.")
         else:
             msg += (f"\nTest job {jid} was sent and still runs on IBM; it is this window's test. Fetch its result with:\n"
                     f"  python run_hardware.py retrieve {jid}     (free: it sends nothing). Do not send the test again.")
