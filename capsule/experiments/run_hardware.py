@@ -106,6 +106,7 @@ CRN_PREFIX = "crn:v1:bluemix:public:quantum-computing:"     # IBM Quantum instan
 CRN_PATTERN = re.compile(re.escape(CRN_PREFIX) + r"us-east:a/[A-Za-z0-9]+:[A-Za-z0-9-]+::")
 KEY_PATTERN = re.compile(r"[A-Za-z0-9_-]+")   # IBM API keys use these characters only (URL-safe)
 _SECRETS = []                 # this run's API key, held only so that it can be blanked out of anything written
+_RUN = {"sending": None, "sent": []}   # what this run has sent, so that Ctrl-C can say exactly what to do next
 
 
 def scrub(text):
@@ -139,9 +140,17 @@ def check_environment():
         sys.exit("STOP: these settings are present in this window's environment:\n" + "\n".join(found) +
                  "\nRemove them (or open a new window without them) and run again. Nothing was asked for or sent.")
     proxies = [k for k in PROXY_ENV if k in present]
-    if proxies:
-        print(f"NOTE: a proxy is set ({', '.join(proxies)}). The connection to IBM stays encrypted through it, and the\n"
-              "certificate checks are IBM's own, so the proxy cannot read the key.\n")
+    if not proxies:
+        import urllib.request                    # Windows registry or macOS network settings, as requests uses them
+        try:
+            if {"https", "all"} & set(urllib.request.getproxies()):
+                proxies = ["the system's proxy settings"]
+        except Exception:
+            pass
+    if proxies:                                  # names only: a proxy address can hold a password
+        print(f"NOTE: a proxy is set ({', '.join(proxies)}). The connection to IBM stays encrypted through it, and IBM's\n"
+              "certificates are checked against the list installed with the pinned packages (certifi), so the proxy\n"
+              "cannot read the key.\n")
 
 
 SAVED_ACCOUNTS = os.path.join(os.path.expanduser("~"), ".qiskit", "qiskit-ibm.json")   # IBM's library's file
@@ -538,6 +547,22 @@ def mode_check(args):
     print(f"plan: {PLAN_NAME} sha256 {plan_hash()[:16]}...  Nothing was sent.")
 
 
+def unresolved_cost_note(args):
+    """Earlier cost checks that were sent but never finished here (for example after Ctrl-C). Each may still have
+    used up to COST_CAP seconds of free time; a new cost check is a separate job."""
+    entries = [e for e in ledger(args) if e.get("kind") == "cost"]
+    finished = {e.get("job_id") for e in entries if e.get("status") in ("done", "unreadable")}
+    jobs = [e["job_id"] for e in entries if e.get("status") == "sent" and e["job_id"] not in finished]
+    no_id = (sum(e.get("status") == "sending" for e in entries) -
+             sum(e.get("status") in ("sent", "refused") for e in entries))
+    if not jobs and no_id <= 0:
+        return ""
+    what = ([f"job {', '.join(jobs)}"] if jobs else []) + ([f"{no_id} send(s) that never received a job ID"]
+                                                           if no_id > 0 else [])
+    return (f"\nNOTE: earlier cost checks never finished here ({'; '.join(what)}). Each may have used up to {COST_CAP} s\n"
+            f"of free time (check IBM's Workloads page). This would be a new, separate cost check.")
+
+
 def mode_cost(args):
     service, backend, info = setup(args)
     rem, _ = usage(service)
@@ -546,9 +571,11 @@ def mode_cost(args):
     circs, qubits = compile_same_layout(backend, [NULL.build("A"), NULL.build("B")])
     confirm(f"COST CHECK on {getattr(backend, 'name', backend)}: {2 * COST_SHOTS:,} shots of the null-test circuits.\n"
             f"Expected 1-3 s of chip time; IBM stops it at {COST_CAP} s. Free time left: {rem:.0f} s.\n"
-            f"These shots only measure cost; they are not part of any result (plan section 3).", args)
+            f"These shots only measure cost; they are not part of any result (plan section 3)." +
+            unresolved_cost_note(args), args)
     s = sampler_for(backend, COST_CAP)
     ledger_add(args, kind="cost", status="sending", backend=getattr(backend, "name", "fake"), cap=COST_CAP)
+    _RUN["sending"] = "cost"
     try:
         job = s.run([(c, None, COST_SHOTS) for c in circs])
     except Exception as e:
@@ -557,6 +584,8 @@ def mode_cost(args):
                  f"(at most {COST_CAP} s, free): check the Workloads page before trying again, and report this before\n"
                  f"changing any setting.")
     ledger_add(args, kind="cost", status="sent", job_id=job.job_id())
+    _RUN["sending"] = None
+    _RUN["sent"].append(("cost", job.job_id()))
     print(f"job {job.job_id()} sent; waiting...")
     res = job.result()
     save_raw("cost", job.job_id(), res, args)
@@ -618,8 +647,11 @@ def run_test(args, backend, service, kind, label, pubs, est, meta, part=None):
     meta = dict(meta, cap=cap, projected=est, backend=getattr(backend, "name", "fake"))
     att = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + os.urandom(3).hex()
     ledger_add(args, kind=kind, part=part, attempt=att, status="sending", meta=meta)
+    _RUN["sending"] = kind
     job = s.run(pubs)                     # if this raises, the "sending" entry still blocks the window (fail-safe)
     ledger_add(args, kind=kind, part=part, attempt=att, status="sent", job_id=job.job_id(), meta=meta)
+    _RUN["sending"] = None
+    _RUN["sent"].append((kind, job.job_id()))
     print(f"job {job.job_id()} sent; waiting (queue times vary). If this is interrupted, the job still runs on IBM;\n"
           f"fetch its result later with:  python run_hardware.py retrieve {job.job_id()}")
     return finish(args, job, kind, part, meta, attempt=att)
@@ -922,12 +954,33 @@ def main():
             raise SystemExit(scrub(e.code)) from None
         raise
     except KeyboardInterrupt:                     # Ctrl-C: no traceback, and say what to do next
-        raise SystemExit("\nInterrupted. Nothing more will be sent. If a job was already sent, it still runs on IBM:\n"
-                         "run the same command again later and it will say what to resolve first.") from None
+        raise SystemExit(interrupted_message()) from None
     except Exception:                             # so does any unexpected error, traceback included
         import traceback
         sys.stderr.write(scrub(traceback.format_exc()))
         raise SystemExit("STOP: unexpected error (above). Nothing more will be sent; report it before going on.") from None
+
+
+def interrupted_message():
+    """What Ctrl-C leaves behind in this run, and the one thing to do about it."""
+    msg = "\nInterrupted. Nothing more will be sent."
+    if _RUN["sending"] == "cost":
+        msg += (f"\nA cost check was being sent and may have reached IBM (at most {COST_CAP} s of free time). Check IBM's\n"
+                "Workloads page; the next cost check will mention it.")
+    elif _RUN["sending"]:
+        msg += ("\nA test was being sent and never received a job ID. Run the same command again: it will stop and say\n"
+                "how to check IBM's Workloads page and record what happened (link or nodata).")
+    elif _RUN["sent"]:
+        kind, jid = _RUN["sent"][-1]
+        if kind == "cost":
+            msg += (f"\nCost check job {jid} was sent and still runs on IBM (at most {COST_CAP} s of free time). No cost was\n"
+                    "recorded: run the cost check again when ready (it will mention this job).")
+        else:
+            msg += (f"\nTest job {jid} was sent and still runs on IBM; it is this window's test. Fetch its result with:\n"
+                    f"  python run_hardware.py retrieve {jid}     (free: it sends nothing). Do not send the test again.")
+    else:
+        msg += " Nothing was sent to IBM in this run."
+    return msg
 
 
 def _dispatch(a):

@@ -42,6 +42,7 @@ def fake_runtime(monkeypatch):
     monkeypatch.setitem(sys.modules, "qiskit_ibm_runtime", mod)
     monkeypatch.setattr(RH, "check_versions", lambda: None)      # tested separately below
     FakeQRS.accounts, FakeQRS.instance_list, FakeQRS.constructed_with, FakeQRS.raise_with = {}, [], [], None
+    monkeypatch.setattr(RH, "_RUN", {"sending": None, "sent": []})
     import getpass, builtins
     monkeypatch.setattr(getpass, "getpass", lambda prompt="": KEY)
     monkeypatch.setattr(builtins, "input", lambda prompt="": crn("typed"))
@@ -745,3 +746,108 @@ def test_key_never_partly_reaches_the_ledger_whatever_its_position(tmp_path, mon
     assert text.count("\n") == 4
     for i in range(0, len(KEY) - 7):
         assert KEY[i:i + 8] not in text, f"key fragment at {i} reached the ledger"
+
+
+@pytest.mark.parametrize("pad", [0, 150, 190, 199, 250, 280, 290, 299, 320])
+def test_key_never_partly_reaches_unreadable_entries_or_saved_json(tmp_path, monkeypatch, pad):
+    """The two cut sites the first test misses: the cost check's "unreadable" entry and the per-pub error kept in
+    the saved JSON (re-review of 5979b34, finding 2)."""
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    monkeypatch.setattr(RH, "_SECRETS", [KEY])
+    args = types.SimpleNamespace(fake=False, instance=None)
+
+    def unreadable(*a):
+        raise RuntimeError("x" * pad + KEY + " tail")
+
+    class Job:
+        def job_id(self):
+            return "job-2"
+
+        def result(self):
+            return [object(), object()]
+
+    class Sampler:
+        def run(self, pubs):
+            return Job()
+    monkeypatch.setattr(RH, "counts_from", unreadable)
+    monkeypatch.setattr(RH, "setup", lambda a, chip=None: (None, types.SimpleNamespace(name="ibm_x"), {}))
+    monkeypatch.setattr(RH, "usage", lambda s, when="": (600, 0))
+    monkeypatch.setattr(RH, "compile_same_layout", lambda b, c: (c, [0]))
+    monkeypatch.setattr(RH, "confirm", lambda text, a: None)
+    monkeypatch.setattr(RH, "sampler_for", lambda b, cap: Sampler())
+    monkeypatch.setattr(RH, "job_seconds", lambda job, wait=True: float("nan"))
+    with pytest.raises(SystemExit):
+        RH.mode_cost(args)                                                     # cost "unreadable" (one site)
+    meta = dict(per_arm=RH.PUB_SHOTS, backend="ibm_x", cap=60, projected=50, qubits=[0], two_qubit_gates={},
+                cost_job_id="c")
+    with pytest.raises(SystemExit, match="could not read any"):
+        RH.finish(args, Job(), "null", None, meta, attempt="a3")               # per-pub error, then "unreadable"
+    files = [f for f in tmp_path.iterdir() if f.suffix in (".jsonl", ".json")]
+    assert any(f.name.startswith("null_") for f in files)
+    text = "".join(f.read_text() for f in files)
+    for i in range(0, len(KEY) - 7):
+        assert KEY[i:i + 8] not in text, f"key fragment at {i} reached a file"
+
+
+def test_ctrl_c_message_says_exactly_what_to_do():
+    assert "Nothing was sent to IBM in this run" in RH.interrupted_message()
+    RH._RUN["sent"].append(("null", "job-T"))
+    m = RH.interrupted_message()
+    assert "retrieve job-T" in m and "Do not send the test again" in m
+    RH._RUN["sent"].append(("cost", "job-C"))
+    assert "Cost check job job-C" in RH.interrupted_message()
+    RH._RUN["sending"] = "null"
+    assert "never received a job ID" in RH.interrupted_message()
+    RH._RUN["sending"] = "cost"
+    assert "may have reached IBM" in RH.interrupted_message()
+
+
+def test_unfinished_cost_checks_are_mentioned_before_a_new_one(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    args = types.SimpleNamespace(fake=False)
+    assert RH.unresolved_cost_note(args) == ""
+    rows = [{"kind": "cost", "status": "sending"}, {"kind": "cost", "status": "sent", "job_id": "C1"},
+            {"kind": "cost", "status": "done", "job_id": "C1"},
+            {"kind": "cost", "status": "sending"}, {"kind": "cost", "status": "sent", "job_id": "C2"},
+            {"kind": "cost", "status": "sending"}]
+    (tmp_path / "ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    note = RH.unresolved_cost_note(args)
+    assert "job C2" in note and "C1" not in note and "1 send(s) that never received a job ID" in note
+
+
+def test_system_proxy_settings_are_mentioned(monkeypatch, capsys):
+    import urllib.request
+    monkeypatch.setattr(urllib.request, "getproxies", lambda: {"https": "http://user:pw@corp:8080"})
+    FakeQRS.instance_list = [{"crn": crn("typed"), "name": "free", "plan": "open", "pricing_type": "free"}]
+    RH.connect()
+    out = capsys.readouterr().out
+    assert "the system's proxy settings" in out and "pw@" not in out
+
+
+def test_key_is_blanked_from_the_two_printed_error_messages(tmp_path, monkeypatch, capsys):
+    """save_raw's and the analysis's error lines go to the screen, not a file; they are blanked too."""
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    monkeypatch.setattr(RH, "_SECRETS", [KEY])
+    args = types.SimpleNamespace(fake=False, instance=None)
+
+    class Unpicklable:
+        def __reduce__(self):
+            raise RuntimeError(f"cannot pickle {KEY}")
+    assert RH.save_raw("null", "job-3", Unpicklable(), args) is None
+
+    class Job:
+        def job_id(self):
+            return "job-4"
+
+        def result(self):
+            return [object(), object()]
+    monkeypatch.setattr(RH, "counts_from", lambda r, c: {"0 0 00 0 0": 1})
+    monkeypatch.setattr(RH, "job_seconds", lambda job, wait=True: float("nan"))
+    monkeypatch.setattr(RH, "analyse_null", lambda rec: (_ for _ in ()).throw(ValueError(f"bad {KEY}")))
+    meta = dict(per_arm=RH.PUB_SHOTS, backend="ibm_x", cap=60, projected=50, qubits=[0], two_qubit_gates={},
+                cost_job_id="c")
+    RH.finish(args, Job(), "null", None, meta, attempt="a4")
+    out = capsys.readouterr().out
+    assert "could not save the raw results" in out and "The analysis failed" in out
+    assert KEY not in out and out.count("<key>") == 2
