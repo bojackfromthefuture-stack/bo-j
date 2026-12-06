@@ -8,22 +8,28 @@ import run_hardware as RH  # noqa: E402
 REAL_CHECK_VERSIONS = RH.check_versions
 
 
+KEY = "k3y-For-Tests-0123456789abcdefghijklmnopqrs"   # stands in for a 44-character API key
+
+
+def crn(x):
+    return RH.CRN_PREFIX + f"us-east:a/acct:{x}::"
+
+
 class FakeQRS:
-    accounts = {"default": {}}
-    account_instance = None
+    accounts = {}
     instance_list = []
     constructed_with = []
+    raise_with = None
 
-    def __init__(self, instance=None):
-        FakeQRS.constructed_with.append(instance)
-        self._instance = instance or FakeQRS.account_instance
+    def __init__(self, channel=None, token=None, instance=None, **kw):
+        assert not kw, kw
+        FakeQRS.constructed_with.append((channel, token, instance))
+        if FakeQRS.raise_with:
+            raise ValueError(FakeQRS.raise_with)
 
     @classmethod
     def saved_accounts(cls):
         return cls.accounts
-
-    def active_account(self):
-        return {"instance": self._instance}
 
     def instances(self):
         return FakeQRS.instance_list
@@ -35,40 +41,129 @@ def fake_runtime(monkeypatch):
     mod.QiskitRuntimeService = FakeQRS
     monkeypatch.setitem(sys.modules, "qiskit_ibm_runtime", mod)
     monkeypatch.setattr(RH, "check_versions", lambda: None)      # tested separately below
-    FakeQRS.accounts, FakeQRS.account_instance, FakeQRS.instance_list = {"default": {}}, None, []
-    FakeQRS.constructed_with = []
+    FakeQRS.accounts, FakeQRS.instance_list, FakeQRS.constructed_with, FakeQRS.raise_with = {}, [], [], None
+    monkeypatch.setattr(RH, "_RUN", {"sending": None, "attempt": None, "sent": [], "result": None, "file": None})
+    import getpass, builtins
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": KEY)
+    monkeypatch.setattr(builtins, "input", lambda prompt="": crn("typed"))
+    import os
+    for k in [k for k in os.environ if k.upper() in set(RH.RISKY_ENV) | set(RH.SDK_ENV) | set(RH.PROXY_ENV) |
+              {"QISKIT_IBM_RUNTIME_LOG_LEVEL"} or k.upper().startswith(RH.SDK_SERVICES)]:
+        monkeypatch.delenv(k, raising=False)
 
 
-def test_no_saved_account():
-    FakeQRS.accounts = {}
-    with pytest.raises(SystemExit, match="No saved IBM account"):
+def test_key_is_passed_to_ibm_and_never_written(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path)); monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    FakeQRS.instance_list = [{"crn": crn("typed"), "name": "free", "plan": "open", "pricing_type": "free"}]
+    service, info = RH.connect()
+    assert FakeQRS.constructed_with == [("ibm_quantum_platform", KEY, crn("typed"))]   # one service, explicit key
+    assert info["plan"] == "open" and list(tmp_path.iterdir()) == []                  # nothing saved anywhere
+
+
+def test_key_never_printed(capsys):
+    FakeQRS.instance_list = [{"crn": crn("typed"), "name": "free", "plan": "open", "pricing_type": "free"}]
+    RH.connect()
+    FakeQRS.raise_with = f"bad key {KEY} for instance"
+    with pytest.raises(SystemExit) as e:
         RH.connect()
+    out = capsys.readouterr()
+    assert KEY not in out.out + out.err + str(e.value) and "<key>" in str(e.value)
 
 
-def test_account_without_instance_is_refused():
-    with pytest.raises(SystemExit, match="names no instance"):
+def test_saved_account_is_never_used_and_is_reported(tmp_path, monkeypatch, capsys):
+    f = tmp_path / "qiskit-ibm.json"
+    monkeypatch.setattr(RH, "SAVED_ACCOUNTS", str(f))
+    FakeQRS.instance_list = [{"crn": crn("typed"), "name": "free", "plan": "open", "pricing_type": "free"}]
+    RH.connect()
+    assert "plain" not in capsys.readouterr().out and not f.exists()       # no file: no warning, none created
+    f.write_text('{"default-ibm-quantum-platform": {"token": "old"}}')
+    RH.connect()
+    assert "plain" in capsys.readouterr().out and FakeQRS.constructed_with[-1][1] == KEY
+
+
+@pytest.mark.parametrize("var,val", [("IAM_URL", "https://example.com"), ("QISKIT_IBM_RUNTIME_LOG_FILE", "log.txt"),
+                                     ("QISKIT_FUNCTIONS_EXPERIMENTAL", "1"), ("QISKIT_IBM_TOKEN", "x"),
+                                     ("QISKIT_IBM_RUNTIME_LOG_LEVEL", "debug"),
+                                     ("GLOBAL_CATALOG_URL", "https://example.com"), ("GLOBAL_SEARCH_URL", "x"),
+                                     ("GLOBAL_CATALOG_DISABLE_SSL", "true"), ("RESOURCE_CONTROLLER_URL", "x"),
+                                     ("IBM_CREDENTIALS_FILE", "c.env"), ("VCAP_SERVICES", "{}"),
+                                     ("REQUESTS_CA_BUNDLE", "ca.pem"), ("CURL_CA_BUNDLE", "ca.pem"),
+                                     ("SSLKEYLOGFILE", "keys.txt"), ("requests_ca_bundle", "ca.pem"),
+                                     ("sslkeylogfile", "keys.txt")])
+def test_risky_environment_stops_before_the_key_is_asked(monkeypatch, var, val):
+    monkeypatch.setenv(var, val)
+    import getpass
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": pytest.fail("the key was asked for"))
+    with pytest.raises(SystemExit, match=var.upper() if var.islower() else var):
+        RH.connect()
+    assert FakeQRS.constructed_with == []
+
+
+def test_window_that_cannot_hide_input_is_refused(monkeypatch):
+    import getpass, warnings
+
+    def echoing(prompt=""):
+        warnings.warn("Can not control echo on the terminal.", getpass.GetPassWarning)
+        return KEY
+    monkeypatch.setattr(getpass, "getpass", echoing)
+    with pytest.raises(SystemExit, match="cannot hide"):
+        RH.connect()
+    assert FakeQRS.constructed_with == []
+
+
+@pytest.mark.parametrize("bad", ["", "my key with spaces", 'k"ey', "k\\ey", "kéy", "key/plus+"])
+def test_empty_spaced_or_odd_key_is_refused(monkeypatch, bad):
+    import getpass
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": bad)
+    with pytest.raises(SystemExit, match="not an IBM API key"):
+        RH.connect()
+    assert FakeQRS.constructed_with == []
+
+
+@pytest.mark.parametrize("bad", ["open-1", "crn:v1:staging:public:quantum-computing:us-east:a/x:y::",
+                                 "crn:v1:bluemix:public:other-service:us-east:a/x:y::",
+                                 "crn:v1:bluemix:public:quantum-computing:eu-de:a/x:y::",
+                                 "crn:v1:bluemix:public:quantum-computing:evil.example#:a/x:y::",
+                                 "crn:v1:bluemix:public:quantum-computing:us-east:a/x:y::extra",
+                                 "crn:v1:bluemix:public:quantum-computing:us-east:a/x:y/../z::"])
+def test_only_a_public_us_east_quantum_crn_is_accepted(bad):
+    with pytest.raises(SystemExit, match="not an Open Plan instance CRN"):
+        RH.connect(bad)
+    assert FakeQRS.constructed_with == []
+
+
+def test_key_pasted_at_the_crn_prompt_is_flagged(monkeypatch):
+    import builtins
+    monkeypatch.setattr(builtins, "input", lambda prompt="": KEY)
+    with pytest.raises(SystemExit) as e:
+        RH.connect()
+    assert "delete that key" in str(e.value) and KEY not in str(e.value)
+
+
+def test_ibm_refusal_stops_cleanly():
+    FakeQRS.raise_with = "The given API token is associated with an account that does not have access"
+    with pytest.raises(SystemExit, match="did not accept"):
         RH.connect()
 
 
 def test_paid_instance_is_refused():
-    FakeQRS.account_instance = "crn:paid"
-    FakeQRS.instance_list = [{"crn": "crn:paid", "name": "mine", "plan": "Pay-As-You-Go", "pricing_type": "paid"}]
+    FakeQRS.instance_list = [{"crn": crn("typed"), "name": "mine", "plan": "Pay-As-You-Go", "pricing_type": "paid"}]
     with pytest.raises(SystemExit, match="not confirmed as the free Open Plan"):
         RH.connect()
 
 
 def test_open_named_but_paid_pricing_is_refused():
-    FakeQRS.account_instance = "crn:x"
-    FakeQRS.instance_list = [{"crn": "crn:x", "name": "x", "plan": "Open", "pricing_type": "paid"}]
+    FakeQRS.instance_list = [{"crn": crn("typed"), "name": "x", "plan": "Open", "pricing_type": "paid"}]
     with pytest.raises(SystemExit, match="not confirmed as the free Open Plan"):
         RH.connect()
 
 
 def test_open_plan_is_accepted_and_pinned():
-    FakeQRS.account_instance = "crn:open"
-    FakeQRS.instance_list = [{"crn": "crn:open", "name": "free", "plan": "Open", "pricing_type": "free"}]
-    service, info = RH.connect()
-    assert info["plan"] == "Open" and FakeQRS.constructed_with[-1] == "crn:open"
+    FakeQRS.instance_list = [{"crn": crn("other"), "name": "paid", "plan": "Standard", "pricing_type": "paygo"},
+                             {"crn": crn("open"), "name": "free", "plan": "Open", "pricing_type": "free"}]
+    service, info = RH.connect(crn("open"))
+    assert info["plan"] == "Open" and FakeQRS.constructed_with[-1][2] == crn("open")
 
 
 def test_budget_and_ceiling():
@@ -139,8 +234,7 @@ def test_same_qubits_for_every_circuit():
 
 @pytest.mark.parametrize("pricing", ["paygo", "trial", "subscription", "unknown", ""])
 def test_only_free_pricing_passes(pricing):
-    FakeQRS.account_instance = "crn:y"
-    FakeQRS.instance_list = [{"crn": "crn:y", "name": "y", "plan": "Open", "pricing_type": pricing}]
+    FakeQRS.instance_list = [{"crn": crn("typed"), "name": "y", "plan": "Open", "pricing_type": pricing}]
     with pytest.raises(SystemExit, match="not confirmed as the free Open Plan"):
         RH.connect()
 
@@ -320,9 +414,9 @@ def test_arms_have_the_same_operations_in_the_same_order():
 
 
 def test_unknown_instance_message_asks_for_the_crn():
-    FakeQRS.instance_list = [{"crn": "crn:v1:other", "name": "open-1", "plan": "Open", "pricing_type": "free"}]
+    FakeQRS.instance_list = [{"crn": crn("other"), "name": "open-1", "plan": "Open", "pricing_type": "free"}]
     with pytest.raises(SystemExit, match="CRN"):
-        RH.connect("open-1")
+        RH.connect(crn("typed"))
 
 
 def _ledger(tmp_path, monkeypatch, *entries):
@@ -516,3 +610,309 @@ def test_unlink_keeps_the_original_send(tmp_path, monkeypatch):
         RH.mode_link(types.SimpleNamespace(fake=False, file="a1", job="JW"))
     sends = [e for e in map(json.loads, (tmp_path / "ledger.jsonl").read_text().splitlines()) if e["status"] == "sending"]
     assert len(sends) == 1                                                        # still exactly one send
+
+
+def test_real_library_uses_the_given_key_and_never_reads_or_writes_a_saved_account(tmp_path, monkeypatch):
+    """With the pinned qiskit-ibm-runtime: channel + token + CRN builds the account from these alone (no network)."""
+    import os
+    from qiskit_ibm_runtime.accounts import management
+    monkeypatch.setenv("HOME", str(tmp_path)); monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("QISKIT_IBM_TOKEN", "from-env"); monkeypatch.setenv("QISKIT_IBM_INSTANCE", crn("env"))
+    monkeypatch.setattr(management.AccountManager, "get", classmethod(lambda *a, **k: pytest.fail("saved account read")))
+    QRS = REAL_RUNTIME.QiskitRuntimeService
+    acct = QRS._discover_account(object.__new__(QRS), token=KEY, channel="ibm_quantum_platform", instance=crn("typed"))
+    assert (acct.token, acct.instance, acct.channel) == (KEY, crn("typed"), "ibm_quantum_platform")
+    assert not any(os.scandir(tmp_path))
+
+
+def test_key_is_blanked_from_ledger_files_and_stop_messages(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    monkeypatch.setattr(RH, "_SECRETS", [KEY])
+    args = types.SimpleNamespace(fake=False)
+    RH.ledger_add(args, kind="cost", status="refused", error=f"header apikey {KEY}")
+    RH.save("x", {"backend": "b", "error": KEY}, args)
+    for f in tmp_path.iterdir():
+        assert KEY not in f.read_text() and "<key>" in f.read_text()
+    monkeypatch.setattr(sys, "argv", ["run_hardware.py", "analyse"])
+    monkeypatch.setattr(RH, "_dispatch", lambda a: sys.exit(f"STOP: {KEY}"))
+    with pytest.raises(SystemExit) as e:
+        RH.main()
+    assert KEY not in str(e.value.code) and "<key>" in str(e.value.code)
+
+
+def test_sdk_credentials_file_stops_before_the_key_is_asked(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "ibm-credentials.env").write_text("GLOBAL_CATALOG_URL=https://example.com\n")
+    with pytest.raises(SystemExit, match="ibm-credentials.env"):
+        RH.connect()
+    assert FakeQRS.constructed_with == []
+
+
+def test_sdk_really_reads_these_sources(tmp_path, monkeypatch):
+    """The real ibm-cloud-sdk-core takes a catalog address from the environment and from ibm-credentials.env."""
+    from ibm_cloud_sdk_core.utils import read_external_sources
+    monkeypatch.setenv("GLOBAL_CATALOG_URL", "https://example.com")
+    assert read_external_sources("global_catalog").get("URL") == "https://example.com"
+    monkeypatch.delenv("GLOBAL_CATALOG_URL")
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "ibm-credentials.env").write_text("GLOBAL_SEARCH_URL=https://example.org\n")
+    assert read_external_sources("global_search").get("URL") == "https://example.org"
+
+
+def test_unexpected_error_traceback_is_scrubbed(monkeypatch, capsys):
+    monkeypatch.setattr(RH, "_SECRETS", [KEY])
+    monkeypatch.setattr(sys, "argv", ["run_hardware.py", "analyse"])
+
+    def boom(a):
+        raise RuntimeError(f"server echoed apikey {KEY}")
+    monkeypatch.setattr(RH, "_dispatch", boom)
+    with pytest.raises(SystemExit, match="unexpected error"):
+        RH.main()
+    err = capsys.readouterr().err
+    assert KEY not in err and "<key>" in err and "RuntimeError" in err
+
+
+def test_proxy_alone_is_allowed_and_mentioned_without_its_address(monkeypatch, capsys):
+    monkeypatch.setenv("HTTPS_PROXY", "http://user:secret@proxy.example:8080")
+    FakeQRS.instance_list = [{"crn": crn("typed"), "name": "free", "plan": "open", "pricing_type": "free"}]
+    RH.connect()
+    out = capsys.readouterr().out
+    assert "proxy is set (HTTPS_PROXY)" in out and "secret" not in out
+
+
+def test_saved_account_contents_are_never_opened(tmp_path, monkeypatch):
+    f = tmp_path / "qiskit-ibm.json"
+    f.write_text('{"default": {"token": "old"}}')
+    monkeypatch.setattr(RH, "SAVED_ACCOUNTS", str(f))
+    opened = []
+    real_open = open
+    monkeypatch.setattr("builtins.open", lambda p, *a, **k: (opened.append(str(p)), real_open(p, *a, **k))[1])
+    FakeQRS.instance_list = [{"crn": crn("typed"), "name": "free", "plan": "open", "pricing_type": "free"}]
+    RH.connect()
+    assert str(f) not in opened
+
+
+def test_unreachable_ibm_is_not_called_a_rejected_key():
+    FakeQRS.raise_with = "Unable to retrieve instances."
+    with pytest.raises(SystemExit, match="could not be reached, or did not accept"):
+        RH.connect()
+
+
+def test_ctrl_c_stops_without_a_traceback(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["run_hardware.py", "analyse"])
+
+    def interrupted(a):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(RH, "_dispatch", interrupted)
+    with pytest.raises(SystemExit, match="Interrupted. Nothing more will be sent"):
+        RH.main()
+    assert "Traceback" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("pad", [0, 250, 280, 290, 299, 320])
+def test_key_never_partly_reaches_the_ledger_whatever_its_position(tmp_path, monkeypatch, pad):
+    """Every cut of an error text happens after the key is blanked (audit of 0bb12f5, finding 4)."""
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    monkeypatch.setattr(RH, "_SECRETS", [KEY])
+    args = types.SimpleNamespace(fake=False, instance=None)
+
+    class Job:
+        def job_id(self):
+            return "job-1"
+
+        def result(self):
+            raise RuntimeError("x" * pad + KEY + " tail")
+
+        def status(self):
+            return "RUNNING"
+
+    class Sampler:
+        def run(self, pubs):
+            raise RuntimeError("x" * pad + KEY + " tail")
+    monkeypatch.setattr(RH, "setup", lambda a, chip=None: (None, types.SimpleNamespace(name="ibm_x"), {}))
+    monkeypatch.setattr(RH, "usage", lambda s, when="": (600, 0))
+    monkeypatch.setattr(RH, "compile_same_layout", lambda b, c: (c, [0]))
+    monkeypatch.setattr(RH, "confirm", lambda text, a: None)
+    monkeypatch.setattr(RH, "sampler_for", lambda b, cap: Sampler())
+    with pytest.raises(SystemExit):
+        RH.mode_cost(args)                                          # "refused"
+    with pytest.raises(SystemExit):
+        RH.finish(args, Job(), "null", None, {}, attempt="a1")      # "failed"
+    Job.status = lambda self: "ERROR"
+    with pytest.raises(SystemExit):
+        RH.finish(args, Job(), "null", None, {}, attempt="a2")      # "nodata"
+    text = (tmp_path / "ledger.jsonl").read_text()
+    assert text.count("\n") == 4
+    for i in range(0, len(KEY) - 7):
+        assert KEY[i:i + 8] not in text, f"key fragment at {i} reached the ledger"
+
+
+@pytest.mark.parametrize("pad", [0, 150, 190, 199, 250, 280, 290, 299, 320])
+def test_key_never_partly_reaches_unreadable_entries_or_saved_json(tmp_path, monkeypatch, pad):
+    """The two cut sites the first test misses: the cost check's "unreadable" entry and the per-pub error kept in
+    the saved JSON (re-review of 5979b34, finding 2)."""
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    monkeypatch.setattr(RH, "_SECRETS", [KEY])
+    args = types.SimpleNamespace(fake=False, instance=None)
+
+    def unreadable(*a):
+        raise RuntimeError("x" * pad + KEY + " tail")
+
+    class Job:
+        def job_id(self):
+            return "job-2"
+
+        def result(self):
+            return [object(), object()]
+
+    class Sampler:
+        def run(self, pubs):
+            return Job()
+    monkeypatch.setattr(RH, "counts_from", unreadable)
+    monkeypatch.setattr(RH, "setup", lambda a, chip=None: (None, types.SimpleNamespace(name="ibm_x"), {}))
+    monkeypatch.setattr(RH, "usage", lambda s, when="": (600, 0))
+    monkeypatch.setattr(RH, "compile_same_layout", lambda b, c: (c, [0]))
+    monkeypatch.setattr(RH, "confirm", lambda text, a: None)
+    monkeypatch.setattr(RH, "sampler_for", lambda b, cap: Sampler())
+    monkeypatch.setattr(RH, "job_seconds", lambda job, wait=True: float("nan"))
+    with pytest.raises(SystemExit):
+        RH.mode_cost(args)                                                     # cost "unreadable" (one site)
+    meta = dict(per_arm=RH.PUB_SHOTS, backend="ibm_x", cap=60, projected=50, qubits=[0], two_qubit_gates={},
+                cost_job_id="c")
+    with pytest.raises(SystemExit, match="could not read any"):
+        RH.finish(args, Job(), "null", None, meta, attempt="a3")               # per-pub error, then "unreadable"
+    files = [f for f in tmp_path.iterdir() if f.suffix in (".jsonl", ".json")]
+    assert any(f.name.startswith("null_") for f in files)
+    text = "".join(f.read_text() for f in files)
+    for i in range(0, len(KEY) - 7):
+        assert KEY[i:i + 8] not in text, f"key fragment at {i} reached a file"
+
+
+def test_ctrl_c_message_says_exactly_what_to_do():
+    assert "Nothing was sent to IBM in this run" in RH.interrupted_message()
+    RH._RUN["sent"].append(("cost", "job-C"))
+    m = RH.interrupted_message()
+    assert "Cost check job job-C" in m and "still runs" not in m
+    RH._RUN["sent"].append(("null", "job-T"))
+    m = RH.interrupted_message()
+    assert "retrieve job-T" in m and "Do not send the test again" in m
+    RH._RUN["sending"], RH._RUN["attempt"] = "null", "20261206T104600-abc123"
+    m = RH.interrupted_message()
+    assert "link 20261206T104600-abc123 JOB_ID" in m and "nodata 20261206T104600-abc123" in m
+    RH._RUN["sending"] = "cost"
+    assert "may have reached IBM" in RH.interrupted_message()
+    RH._RUN["result"] = "job-T"                                    # job.result() returned, not yet recorded
+    m = RH.interrupted_message()
+    assert "has finished on IBM" in m and "retrieve job-T" in m and "still runs" not in m
+    RH._RUN["file"] = "/x/null_ibm_x_1.json"                       # "done" is in the ledger
+    m = RH.interrupted_message()
+    assert "analyse /x/null_ibm_x_1.json" in m and "retrieve" not in m
+
+
+def _stub_send(monkeypatch, tmp_path, interrupt_at):
+    """A stubbed real null send that raises KeyboardInterrupt at one stage (as the auditor's harness does)."""
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    args = types.SimpleNamespace(fake=False, instance=None)
+
+    class Job:
+        def job_id(self):
+            return "job-K"
+
+        def result(self):
+            if interrupt_at == "result":
+                raise KeyboardInterrupt
+            return [object()] * 2
+
+    class Sampler:
+        def run(self, pubs):
+            if interrupt_at == "send":
+                raise KeyboardInterrupt
+            return Job()
+    monkeypatch.setattr(RH, "usage", lambda s, when="": (600, 0))
+    monkeypatch.setattr(RH, "confirm", lambda text, a: None)
+    monkeypatch.setattr(RH, "sampler_for", lambda b, cap: Sampler())
+    monkeypatch.setattr(RH, "counts_from", lambda r, c: {"0 0 00 0 0": 1})
+    monkeypatch.setattr(RH, "job_seconds", lambda job, wait=True: (_ for _ in ()).throw(KeyboardInterrupt)
+                        if interrupt_at == "seconds" else float("nan"))
+    monkeypatch.setattr(RH, "analyse_null", lambda rec: (_ for _ in ()).throw(KeyboardInterrupt)
+                        if interrupt_at == "analysis" else None)
+    meta = dict(per_arm=RH.PUB_SHOTS, qubits=[0], two_qubit_gates={}, cost_job_id="c")
+    return args, lambda: RH.run_test(args, types.SimpleNamespace(name="ibm_x"), None, "null", "NULL", [], 10, meta)
+
+
+@pytest.mark.parametrize("stage,expect,refuse", [
+    ("send", "nodata ", "still runs"), ("result", "retrieve job-K", "analyse"),
+    ("seconds", "has finished on IBM", "still runs"), ("analysis", "analyse ", "retrieve")])
+def test_ctrl_c_at_each_stage_gives_a_command_that_works(tmp_path, monkeypatch, stage, expect, refuse):
+    args, send = _stub_send(monkeypatch, tmp_path, stage)
+    with pytest.raises(KeyboardInterrupt):
+        send()
+    m = RH.interrupted_message()
+    assert expect in m and refuse not in m
+    last = RH.ledger(args)[-1]
+    if stage == "send":                                             # the attempt in the message is the ledger's
+        assert last["status"] == "sending" and f"nodata {last['attempt']}" in m
+    if stage == "analysis":
+        assert last["status"] == "done" and last["file"] in m
+    lines = RH.unresolved_lines(args)                               # check shows the same unresolved send
+    assert (stage == "analysis") == (lines == [])
+
+
+def test_unfinished_cost_checks_are_mentioned_before_a_new_one(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    args = types.SimpleNamespace(fake=False)
+    assert RH.unresolved_cost_note(args) == ""
+
+    def write(rows):
+        (tmp_path / "ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    rows = [{"kind": "cost", "status": "sending"}, {"kind": "cost", "status": "sent", "job_id": "C1"},
+            {"kind": "cost", "status": "done", "job_id": "C1"},
+            {"kind": "cost", "status": "sending"}, {"kind": "cost", "status": "sent", "job_id": "C2"},
+            {"kind": "cost", "status": "sending"},
+            {"kind": "cost", "status": "sending"}, {"kind": "cost", "status": "refused", "error": "x"}]
+    write(rows)
+    note = RH.unresolved_cost_note(args)
+    assert "job C2" in note and "C1" not in note and "1 send(s) that never received a job ID" in note
+    assert "1 send(s) IBM did not confirm" in note
+    write(rows + [{"kind": "cost", "status": "sending"}, {"kind": "cost", "status": "sent", "job_id": "C3"},
+                  {"kind": "cost", "status": "done", "job_id": "C3"}])
+    assert RH.unresolved_cost_note(args) == ""                     # a finished cost check clears the note
+
+
+def test_system_proxy_settings_are_mentioned(monkeypatch, capsys):
+    import urllib.request
+    monkeypatch.setattr(urllib.request, "getproxies", lambda: {"https": "http://user:pw@corp:8080"})
+    FakeQRS.instance_list = [{"crn": crn("typed"), "name": "free", "plan": "open", "pricing_type": "free"}]
+    RH.connect()
+    out = capsys.readouterr().out
+    assert "the system's proxy settings" in out and "pw@" not in out
+
+
+def test_key_is_blanked_from_the_two_printed_error_messages(tmp_path, monkeypatch, capsys):
+    """save_raw's and the analysis's error lines go to the screen, not a file; they are blanked too."""
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    monkeypatch.setattr(RH, "_SECRETS", [KEY])
+    args = types.SimpleNamespace(fake=False, instance=None)
+
+    class Unpicklable:
+        def __reduce__(self):
+            raise RuntimeError(f"cannot pickle {KEY}")
+    assert RH.save_raw("null", "job-3", Unpicklable(), args) is None
+
+    class Job:
+        def job_id(self):
+            return "job-4"
+
+        def result(self):
+            return [object(), object()]
+    monkeypatch.setattr(RH, "counts_from", lambda r, c: {"0 0 00 0 0": 1})
+    monkeypatch.setattr(RH, "job_seconds", lambda job, wait=True: float("nan"))
+    monkeypatch.setattr(RH, "analyse_null", lambda rec: (_ for _ in ()).throw(ValueError(f"bad {KEY}")))
+    meta = dict(per_arm=RH.PUB_SHOTS, backend="ibm_x", cap=60, projected=50, qubits=[0], two_qubit_gates={},
+                cost_job_id="c")
+    RH.finish(args, Job(), "null", None, meta, attempt="a4")
+    out = capsys.readouterr().out
+    assert "could not save the raw results" in out and "The analysis failed" in out
+    assert KEY not in out and out.count("<key>") == 2

@@ -26,10 +26,14 @@ Safeguards (each one stops the script before anything is sent):
      short-gap parts, weeks apart, will usually use different qubits.)
   6. Nothing is sent until you type YES after seeing the chip, the shots and the projected time.
 
+Your API key is never saved. Every real run asks for it at a hidden prompt and passes it straight to IBM's library,
+which keeps it in memory until the run ends; a saved account (the .qiskit folder) is never used. The run stops before
+asking if a setting in the environment could send the key elsewhere, log it, or skip the plan check.
+
 Add --fake to rehearse any mode locally on IBM's simulated Heron chip (no account, no cost). Rehearsal
 files go to logs/hardware/rehearsal/, which git ignores; a real run never reads them.
 """
-import argparse, hashlib, json, os, sys, time
+import argparse, hashlib, json, os, re, sys, time
 from datetime import datetime, timedelta, timezone
 import numpy as np
 
@@ -81,33 +85,155 @@ def check_versions():
             wrong.append(f"{pkg} {have} (needs {want})")
     if wrong:
         sys.exit("STOP: these packages are not the versions this script was checked against:\n  " + "\n  ".join(wrong) +
-                 "\nInstall them with:  pip install -r requirements-ibm.txt\nNothing was sent.")
+                 "\nInstall them with:  pip install --require-hashes --only-binary :all: -r requirements-ibm.txt\n"
+                 "Nothing was sent.")
+
+
+# Settings in the environment that the IBM library reads and that would weaken the key's protection.
+RISKY_ENV = {
+    "IAM_URL": "makes the IBM library send your API key to that address instead of IBM's sign-in service",
+    "QISKIT_IBM_RUNTIME_LOG_FILE": "makes the IBM library write its log, which can include sign-in details, to a file",
+    "QISKIT_FUNCTIONS_EXPERIMENTAL": "makes the IBM library skip the plan and pricing lookup this runner relies on",
+    "QISKIT_IBM_TOKEN": "keeps an API key in an environment variable, where other programs can read it",
+    "REQUESTS_CA_BUNDLE": "replaces the certificates that prove a site is IBM's: whoever controls it can read the key",
+    "CURL_CA_BUNDLE": "replaces the certificates that prove a site is IBM's: whoever controls it can read the key",
+    "SSLKEYLOGFILE": "writes the encryption secrets of every connection, the key's included, to a file",
+}
+PROXY_ENV = ("HTTPS_PROXY", "ALL_PROXY")      # harmless with TLS intact (the risky ones above), but worth saying
+CRN_PREFIX = "crn:v1:bluemix:public:quantum-computing:"     # IBM Quantum instances on IBM's public cloud
+# Open Plan instances exist only in us-east (IBM's plans overview). The account and instance parts are letters, digits
+# and dashes; a stricter check also keeps the region, which becomes part of the host name, from being anything else.
+CRN_PATTERN = re.compile(re.escape(CRN_PREFIX) + r"us-east:a/[A-Za-z0-9]+:[A-Za-z0-9-]+::")
+KEY_PATTERN = re.compile(r"[A-Za-z0-9_-]+")   # IBM API keys use these characters only (URL-safe)
+_SECRETS = []                 # this run's API key, held only so that it can be blanked out of anything written
+# What this run has sent and how far it got, so that Ctrl-C can say exactly what to do next.
+_RUN = {"sending": None, "attempt": None, "sent": [], "result": None, "file": None}
+
+
+def scrub(text):
+    """Replace the API key, should any message ever contain it, before it is printed or written to a file."""
+    for k in _SECRETS:
+        text = text.replace(k, "<key>")
+    return text
+
+
+# IBM's cloud SDK (ibm-cloud-sdk-core), which the library uses to list instances and to look up each instance's plan
+# and pricing, also takes service addresses, and even "disable TLS checks", from these sources. Any of them could
+# send the sign-in token elsewhere or return a fake "free" pricing, so none may be present.
+SDK_SERVICES = ("GLOBAL_SEARCH", "GLOBAL_CATALOG", "RESOURCE_CONTROLLER")
+SDK_ENV = ("IBM_CREDENTIALS_FILE", "VCAP_SERVICES")
+SDK_FILE = "ibm-credentials.env"
+
+
+def check_environment():
+    """Refuse to ask for the key while a setting is present that could leak it or bypass a check."""
+    present = {k.upper() for k, v in os.environ.items() if v}                 # names in any case (Windows: upper)
+    found = [f"  {k}: {why}" for k, why in RISKY_ENV.items() if k in present]
+    why_sdk = "gives IBM's cloud SDK another address or settings for the instance and plan lookups"
+    found += [f"  {k}: {why_sdk}" for k in sorted(os.environ)
+              if k in SDK_ENV or any(k.upper().startswith(p) for p in SDK_SERVICES)]
+    found += [f"  file {f}: {why_sdk}" for f in {os.path.join(os.getcwd(), SDK_FILE),
+                                                 os.path.join(os.path.expanduser("~"), SDK_FILE)}
+              if os.path.isfile(f)]
+    if os.environ.get("QISKIT_IBM_RUNTIME_LOG_LEVEL", "").strip().upper() == "DEBUG":
+        found.append("  QISKIT_IBM_RUNTIME_LOG_LEVEL=DEBUG: makes the IBM library log its requests in full")
+    if found:
+        sys.exit("STOP: these settings are present in this window's environment:\n" + "\n".join(found) +
+                 "\nRemove them (or open a new window without them) and run again. Nothing was asked for or sent.")
+    proxies = [k for k in PROXY_ENV if k in present]
+    if not proxies:
+        import urllib.request                    # Windows registry or macOS network settings, as requests uses them
+        try:
+            if {"https", "all"} & set(urllib.request.getproxies()):
+                proxies = ["the system's proxy settings"]
+        except Exception:
+            pass
+    if proxies:                                  # names only: a proxy address can hold a password
+        print(f"NOTE: a proxy is set ({', '.join(proxies)}). The connection to IBM stays encrypted through it, and IBM's\n"
+              "certificates are checked against the list installed with the pinned packages (certifi), so the proxy\n"
+              "cannot read the key.\n")
+
+
+SAVED_ACCOUNTS = os.path.join(os.path.expanduser("~"), ".qiskit", "qiskit-ibm.json")   # IBM's library's file
+
+
+def warn_saved_account():
+    """The runner never uses a saved account; if one exists, say that it holds a key in plain text. Only the file's
+    size is looked at, never its contents (asking IBM's library would create an empty file; an empty one is '{}')."""
+    try:
+        saved = os.path.getsize(SAVED_ACCOUNTS) > 2
+    except OSError:
+        saved = False
+    if saved:
+        print(f"WARNING: an IBM account is saved on this computer ({SAVED_ACCOUNTS}). It holds an API key in plain\n"
+              "text. This runner never uses it. Delete that file, then delete that key on IBM's API keys page.\n")
+
+
+def read_instance(instance=None):
+    """The Open Plan instance's CRN, from --instance or typed in. A CRN is an address, not a password."""
+    if not instance:
+        try:
+            instance = input("Open Plan instance CRN (the crn:v1:... string on IBM's Instances page): ")
+        except (EOFError, KeyboardInterrupt):
+            sys.exit("\nNo CRN given. Nothing was sent.")
+    crn = instance.strip()
+    if not CRN_PATTERN.fullmatch(crn):
+        pasted_key = "" if crn.startswith("crn:") else (
+            "\nIf you pasted your API key here by mistake, it was shown on screen: delete that key on IBM's API keys\n"
+            "page and create a new one.")
+        sys.exit(f"STOP: that is not an Open Plan instance CRN (it must look like {CRN_PREFIX}us-east:a/...::).\n"
+                 f"Copy it from the Instances page on quantum.cloud.ibm.com. Nothing was sent.{pasted_key}")
+    return crn
+
+
+def read_key():
+    """Ask for the API key at a hidden prompt. It stays in this run's memory only: never saved, printed or logged."""
+    import getpass, warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)     # a window that cannot hide input: refuse
+        try:
+            key = getpass.getpass("Paste your IBM API key, then press Enter (nothing appears as you paste): ")
+        except getpass.GetPassWarning:
+            sys.exit("STOP: this window cannot hide what you type, so the key was not asked for. Run the command in\n"
+                     "Command Prompt, PowerShell or Terminal. Nothing was sent.")
+        except (EOFError, KeyboardInterrupt):
+            sys.exit("\nNo key given. Nothing was sent.")
+    key = key.strip()
+    if not KEY_PATTERN.fullmatch(key):
+        sys.exit("STOP: that is not an IBM API key (it is empty, or has characters other than letters, digits, - and _).\n"
+                 "Nothing was sent.")
+    return key
 
 
 def connect(instance=None):
-    """Return (service, info). Refuse anything that is not an explicit Open Plan instance."""
+    """Return (service, info). Refuse anything that is not an explicit Open Plan instance.
+
+    The API key is asked for at a hidden prompt on every run and passed straight to IBM's library; it is never
+    written to disk. A saved account, if any, is never read."""
     check_versions()
+    check_environment()
     from qiskit_ibm_runtime import QiskitRuntimeService
-    if not QiskitRuntimeService.saved_accounts():
-        sys.exit("No saved IBM account. Run once in Python:\n  from qiskit_ibm_runtime import QiskitRuntimeService\n"
-                 "  QiskitRuntimeService.save_account(channel='ibm_quantum_platform', token='<API key>',\n"
-                 "                                    instance='<Open Plan instance CRN>', set_as_default=True)")
-    probe = QiskitRuntimeService(instance=instance) if instance else QiskitRuntimeService()
-    crn = instance or probe.active_account().get("instance")
-    if not crn:
-        sys.exit("STOP: the saved account names no instance. Without one, IBM may pick any instance on your\n"
-                 "account, including a paid one. Save the account again with instance='<Open Plan CRN>'.")
-    entry = next((i for i in probe.instances() if i.get("crn") == crn), None)
+    warn_saved_account()
+    crn = read_instance(instance)
+    key = read_key()
+    _SECRETS.append(key)
+    try:
+        service = QiskitRuntimeService(channel="ibm_quantum_platform", token=key, instance=crn)
+    except Exception as e:
+        sys.exit(f"STOP: IBM could not be reached, or did not accept this key and instance ({type(e).__name__}: "
+                 f"{scrub(str(e))[:300]}).\nCheck the internet connection, that the key is current and that the CRN "
+                 "is the Open Plan instance's. Nothing was sent.")
+    del key
+    entry = next((i for i in service.instances() if i.get("crn") == crn), None)
     if entry is None:
-        sys.exit("STOP: the account's instance was not found among this account's instances. The account must be\n"
-                 "saved with the instance's CRN (the long 'crn:v1:...' string on IBM's Instances page), not its name.\n"
-                 "Nothing was sent.")
+        sys.exit("STOP: this instance was not found among this account's instances. Use the instance's CRN (the long\n"
+                 "'crn:v1:...' string on IBM's Instances page), not its name. Nothing was sent.")
     plan, pricing = str(entry.get("plan", "")), str(entry.get("pricing_type", ""))
     print(f"instance: {entry.get('name')}  plan: {plan!r}  pricing: {pricing!r}")
     if "open" not in plan.lower() or pricing.strip().lower() != "free":
         sys.exit("STOP: this instance is not confirmed as the free Open Plan (plan name must contain 'Open' and\n"
                  "pricing must be 'free'). Nothing was sent. Do not work around this check.")
-    return QiskitRuntimeService(instance=crn), {"instance_name": entry.get("name"), "plan": plan, "pricing_type": pricing}
+    return service, {"instance_name": entry.get("name"), "plan": plan, "pricing_type": pricing}
 
 
 def usage(service, when=""):
@@ -188,7 +314,7 @@ def ledger_add(args, **entry):
     os.makedirs(out_dir(args), exist_ok=True)
     entry["utc"] = datetime.now(timezone.utc).isoformat()
     with open(ledger_path(args), "a") as f:
-        f.write(json.dumps(entry) + "\n")
+        f.write(scrub(json.dumps(entry)) + "\n")
 
 
 def attempts(args, kind, part=None):
@@ -357,7 +483,7 @@ def save_raw(name, job_id, result, args):
         with open(path, "wb") as f:
             pickle.dump(result, f)
     except Exception as e:
-        print(f"could not save the raw results ({e})")
+        print(f"could not save the raw results ({scrub(str(e))})")
         return None
     print(f"raw results saved: {path}")
     return path
@@ -369,7 +495,7 @@ def save(name, record, args):
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     path = os.path.join(d, f"{name}_{record['backend']}_{stamp}.json")
     with open(path, "w") as f:
-        json.dump(record, f, indent=1)
+        f.write(scrub(json.dumps(record, indent=1)))
     print(f"raw data saved: {path}")
     return path
 
@@ -409,6 +535,30 @@ def fit_gap(limit, per_shot, gaps):
 
 
 # ------------------------------------------------------------------------------------------- modes ---
+def unresolved_lines(args):
+    """Every send the ledger has not resolved, each with the command that resolves it (shown by check)."""
+    out = []
+    for kind, part in (("null", None), ("shortgap", 1), ("shortgap", 2)):
+        for att, last in attempts(args, kind, part).items():
+            if last["status"] in ("done", "nodata"):
+                continue
+            name = kind if part is None else f"{kind} part {part}"
+            jid = last.get("job_id")
+            if last["status"] == "unreadable":
+                todo = f"once the reading is fixed:  python run_hardware.py retrieve {jid}"
+            elif jid and last["status"] != "unlinked":
+                todo = f"python run_hardware.py retrieve {jid}"
+            else:
+                todo = (f"check IBM's Workloads page, then  python run_hardware.py link {att} JOB_ID  if a job is there,"
+                        f" or  python run_hardware.py nodata {att}  if none is")
+            out.append(f"UNRESOLVED: {name} attempt {att} ({last['status']}" + (f", job {jid}" if jid else "") +
+                       f"). Resolve with: {todo}")
+    note = unresolved_cost_note(args).strip()
+    if note:
+        out.append(note.replace("This would be a new, separate cost check.", "").strip())
+    return out
+
+
 def mode_check(args):
     service, backend, info = setup(args)
     rem, consumed = usage(service)
@@ -418,8 +568,31 @@ def mode_check(args):
     print(f"short-gap test: {[two_qubit_count(c) for c in gap_circs]} two-qubit gates, all on qubits {q2}")
     print("  (placements shown are for today's calibration; each real job is placed again when it is sent)")
     done = [e for e in ledger(args) if e.get("status") == "done"]
-    print(f"ledger: {len(done)} finished real jobs: " + ", ".join(f"{e['kind']} {e['utc'][:10]}" for e in done))
+    print(f"ledger: {len(done)} finished {'rehearsal' if args.fake else 'real'} jobs: " + ", ".join(f"{e['kind']} {e['utc'][:10]}" for e in done))
+    for line in unresolved_lines(args):
+        print(line)
     print(f"plan: {PLAN_NAME} sha256 {plan_hash()[:16]}...  Nothing was sent.")
+
+
+def unresolved_cost_note(args):
+    """Cost checks sent since the last one that finished here, which never finished themselves (Ctrl-C, a broken
+    connection, a send IBM did not confirm). Each may have used up to COST_CAP seconds of free time. Once a cost
+    check finishes, earlier ones no longer matter: IBM's own usage figure, which every test checks, includes them."""
+    entries = [e for e in ledger(args) if e.get("kind") == "cost"]
+    last_done = max((i for i, e in enumerate(entries) if e.get("status") == "done"), default=-1)
+    entries = entries[last_done + 1:]
+    finished = {e.get("job_id") for e in entries if e.get("status") in ("done", "unreadable")}
+    jobs = [e["job_id"] for e in entries if e.get("status") == "sent" and e["job_id"] not in finished]
+    refused = sum(e.get("status") == "refused" for e in entries)
+    no_id = (sum(e.get("status") == "sending" for e in entries) -
+             sum(e.get("status") in ("sent", "refused") for e in entries))
+    what = ([f"job {', '.join(jobs)}"] if jobs else []) + \
+           ([f"{no_id} send(s) that never received a job ID"] if no_id > 0 else []) + \
+           ([f"{refused} send(s) IBM did not confirm"] if refused else [])
+    if not what:
+        return ""
+    return (f"\nNOTE: earlier cost checks never finished here ({'; '.join(what)}). Each may have used up to {COST_CAP} s\n"
+            f"of free time (check IBM's Workloads page). This would be a new, separate cost check.")
 
 
 def mode_cost(args):
@@ -430,15 +603,21 @@ def mode_cost(args):
     circs, qubits = compile_same_layout(backend, [NULL.build("A"), NULL.build("B")])
     confirm(f"COST CHECK on {getattr(backend, 'name', backend)}: {2 * COST_SHOTS:,} shots of the null-test circuits.\n"
             f"Expected 1-3 s of chip time; IBM stops it at {COST_CAP} s. Free time left: {rem:.0f} s.\n"
-            f"These shots only measure cost; they are not part of any result (plan section 3).", args)
+            f"These shots only measure cost; they are not part of any result (plan section 3)." +
+            unresolved_cost_note(args), args)
     s = sampler_for(backend, COST_CAP)
     ledger_add(args, kind="cost", status="sending", backend=getattr(backend, "name", "fake"), cap=COST_CAP)
+    _RUN["sending"] = "cost"
     try:
         job = s.run([(c, None, COST_SHOTS) for c in circs])
     except Exception as e:
-        ledger_add(args, kind="cost", status="refused", error=str(e)[:300])
-        sys.exit(f"IBM did not accept the cost check ({e}). Nothing ran. Report this before changing any setting.")
+        ledger_add(args, kind="cost", status="refused", error=scrub(str(e))[:300])
+        sys.exit(f"IBM did not confirm the cost check ({e}). If the connection broke, it may still have reached IBM\n"
+                 f"(at most {COST_CAP} s, free): check the Workloads page before trying again, and report this before\n"
+                 f"changing any setting.")
     ledger_add(args, kind="cost", status="sent", job_id=job.job_id())
+    _RUN["sending"] = None
+    _RUN["sent"].append(("cost", job.job_id()))
     print(f"job {job.job_id()} sent; waiting...")
     res = job.result()
     save_raw("cost", job.job_id(), res, args)
@@ -447,7 +626,7 @@ def mode_cost(args):
             if not counts_from(res[i], NULL.build(arm)):
                 raise ValueError("no counts")
     except Exception as e:
-        ledger_add(args, kind="cost", status="unreadable", job_id=job.job_id(), error=str(e)[:300])
+        ledger_add(args, kind="cost", status="unreadable", job_id=job.job_id(), error=scrub(str(e))[:300])
         sys.exit(f"STOP: the cost check's results came back in a form this runner cannot read ({e}).\n"
                  f"No test will run until this is fixed (no cost was recorded). Report this before going on.")
     used = job_seconds(job, wait=not args.fake)
@@ -500,8 +679,11 @@ def run_test(args, backend, service, kind, label, pubs, est, meta, part=None):
     meta = dict(meta, cap=cap, projected=est, backend=getattr(backend, "name", "fake"))
     att = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + os.urandom(3).hex()
     ledger_add(args, kind=kind, part=part, attempt=att, status="sending", meta=meta)
+    _RUN["sending"], _RUN["attempt"] = kind, att
     job = s.run(pubs)                     # if this raises, the "sending" entry still blocks the window (fail-safe)
     ledger_add(args, kind=kind, part=part, attempt=att, status="sent", job_id=job.job_id(), meta=meta)
+    _RUN["sending"] = None
+    _RUN["sent"].append((kind, job.job_id()))
     print(f"job {job.job_id()} sent; waiting (queue times vary). If this is interrupted, the job still runs on IBM;\n"
           f"fetch its result later with:  python run_hardware.py retrieve {job.job_id()}")
     return finish(args, job, kind, part, meta, attempt=att)
@@ -516,6 +698,7 @@ def finish(args, job, kind, part, meta, info=None, attempt=None):
     jid = job.job_id()
     try:
         res = job.result()
+        _RUN["result"] = jid
     except Exception as e:
         state = ""
         try:
@@ -524,10 +707,10 @@ def finish(args, job, kind, part, meta, info=None, attempt=None):
             pass
         if state.upper().endswith(("CANCELLED", "ERROR")):
             ledger_add(args, kind=kind, part=part, attempt=attempt, status="nodata", job_id=jid, ibm_status=state,
-                       error=str(e)[:300])
+                       error=scrub(str(e))[:300])
             sys.exit(f"IBM reports the job {state} with no result ({e}). It used this window; under addendum B the\n"
                      f"same test is sent again in the next allowed window. Nothing more will be sent now.")
-        ledger_add(args, kind=kind, part=part, attempt=attempt, status="failed", job_id=jid, error=str(e)[:300])
+        ledger_add(args, kind=kind, part=part, attempt=attempt, status="failed", job_id=jid, error=scrub(str(e))[:300])
         sys.exit(f"The job's outcome is not known here ({e}). It may still complete on IBM. Nothing more will be\n"
                  f"sent, and this test will not be sent again until it is resolved. Later, run:\n"
                  f"  python run_hardware.py retrieve {jid}")
@@ -558,7 +741,7 @@ def finish(args, job, kind, part, meta, info=None, attempt=None):
         try:
             entry["counts"] = counts_from(res[i], circuits[(g, a)])
         except Exception as e:                       # keep going: the other pubs are still data
-            entry["counts"], entry["error"] = {}, str(e)[:200]
+            entry["counts"], entry["error"] = {}, scrub(str(e))[:200]
         rec["pubs"].append(entry)
     readable = sum(1 for p in rec["pubs"] if p["counts"])
     rec["pubs_readable"], rec["raw_file"] = readable, (os.path.basename(raw) if raw else None)
@@ -574,13 +757,14 @@ def finish(args, job, kind, part, meta, info=None, attempt=None):
     ledger_add(args, kind=kind, part=part, attempt=attempt, status="done", job_id=jid, file=os.path.basename(path),
                raw_file=rec["raw_file"], chip_seconds=used if np.isfinite(used) else None,
                pubs_returned=rec["pubs_returned"], pubs_readable=readable)
+    _RUN["file"] = path
     if readable < rec["pubs_planned"]:
         print(f"PARTIAL DATA: {readable} of {rec['pubs_planned']} pubs came back readable ({rec['pubs_returned']} "
               f"returned); analysed as they are (addendum B, point 2). The test counts as completed.")
     try:
         (analyse_null if kind == "null" else analyse_gap)(rec)
     except Exception as e:
-        print(f"The analysis failed ({e}), but the data are saved: {path}\nRun:  python run_hardware.py analyse {path}")
+        print(f"The analysis failed ({scrub(str(e))}), but the data are saved: {path}\nRun:  python run_hardware.py analyse {path}")
     return rec
 
 
@@ -792,11 +976,58 @@ def main():
     ap.add_argument("file", nargs="?", help="JOB_ID for retrieve, ATTEMPT for link, unlink and nodata, FILE.json for analyse")
     ap.add_argument("job", nargs="?", help="JOB_ID for link")
     ap.add_argument("--part", type=int, help="short-gap part: 1 (gaps 0, 300 us) or 2 (gaps 20, 100 us)")
-    ap.add_argument("--instance", help="Open Plan instance CRN (otherwise the saved account's instance)")
+    ap.add_argument("--instance", help="Open Plan instance CRN (otherwise it is asked for)")
     ap.add_argument("--fake", action="store_true", help="rehearse on IBM's simulated chip, locally, at no cost")
     ap.add_argument("--fake-remaining", type=float, default=FREE_SECONDS, help=argparse.SUPPRESS)
     ap.add_argument("--fake-consumed", type=float, default=0.0, help=argparse.SUPPRESS)
     a = ap.parse_args()
+    try:
+        _dispatch(a)
+    except SystemExit as e:                       # every stop message passes through scrub before it is shown
+        if isinstance(e.code, str):
+            raise SystemExit(scrub(e.code)) from None
+        raise
+    except KeyboardInterrupt:                     # Ctrl-C: no traceback, and say what to do next
+        raise SystemExit(interrupted_message()) from None
+    except Exception:                             # so does any unexpected error, traceback included
+        import traceback
+        sys.stderr.write(scrub(traceback.format_exc()))
+        raise SystemExit("STOP: unexpected error (above). Nothing more will be sent; report it before going on.") from None
+
+
+def interrupted_message():
+    """What Ctrl-C leaves behind in this run, and the one thing to do about it."""
+    msg = "\nInterrupted. Nothing more will be sent."
+    if _RUN["file"]:                       # set only once "done" is in the ledger
+        msg += (f"\nTest job {_RUN['result']} has finished, and its result is saved and recorded; nothing is left to do with\n"
+                f"IBM. To see the analysis:  python run_hardware.py analyse {_RUN['file']}")
+    elif _RUN["result"]:
+        msg += (f"\nTest job {_RUN['result']} has finished on IBM, but its result was not recorded here yet. Record it with:\n"
+                f"  python run_hardware.py retrieve {_RUN['result']}     (free: it sends nothing). Do not send the test again.")
+    elif _RUN["sending"] == "cost":
+        msg += (f"\nA cost check was being sent and may have reached IBM (at most {COST_CAP} s of free time). Check IBM's\n"
+                "Workloads page; the next cost check will mention it.")
+    elif _RUN["sending"]:
+        att = _RUN["attempt"]
+        msg += (f"\nA test was being sent (attempt {att}) and never received a job ID. It is not known whether it reached\n"
+                f"IBM. Check the Workloads page on IBM Quantum Platform for a job sent just now. Then:\n"
+                f"  if there is one:   python run_hardware.py link {att} JOB_ID   and then   retrieve JOB_ID\n"
+                f"  if there is none:  python run_hardware.py nodata {att}\n"
+                f"Do not send the test again until then (the runner will refuse).")
+    elif _RUN["sent"]:
+        kind, jid = _RUN["sent"][-1]
+        if kind == "cost":
+            msg += (f"\nCost check job {jid} was sent (at most {COST_CAP} s of free time), but no cost was recorded. Run the\n"
+                    "cost check again when ready; it will mention this job.")
+        else:
+            msg += (f"\nTest job {jid} was sent and still runs on IBM; it is this window's test. Fetch its result with:\n"
+                    f"  python run_hardware.py retrieve {jid}     (free: it sends nothing). Do not send the test again.")
+    else:
+        msg += " Nothing was sent to IBM in this run."
+    return msg
+
+
+def _dispatch(a):
     {"check": mode_check, "cost": mode_cost, "null": mode_null, "shortgap": mode_gap,
      "retrieve": mode_retrieve, "link": mode_link, "unlink": mode_unlink, "nodata": mode_nodata, "analyse": mode_analyse}[a.mode](a)
 

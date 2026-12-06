@@ -153,10 +153,11 @@ which is not in this repository.
 | `review_checks.py` | Independent checks: classical-copy equivalence, T1 memory error, exact binomial counts, Deutsch fixed point |
 
 ```sh
-pip install -r experiments/requirements-ibm.txt
+pip install --require-hashes --only-binary :all: -r experiments/requirements-ibm.txt
 ```
 
-Tested with Python 3.13, qiskit 2.6.2, qiskit-aer 0.18.4, qiskit-ibm-runtime 0.52.1, numpy 2.5.3 and scipy 1.18.1. A real
+Every file is checked against the SHA-256 hash PyPI publishes for it, so a tampered package is refused (Python 3.12
+to 3.14; 38 packages, plus `sspilib` on Windows only). Tested with Python 3.13, qiskit 2.6.2, qiskit-aer 0.18.4, qiskit-ibm-runtime 0.52.1, numpy 2.5.3 and scipy 1.18.1. A real
 run of `run_hardware.py` refuses any other version of the Qiskit packages listed there
 ([experiments/requirements-ibm.txt](experiments/requirements-ibm.txt)), because IBM's API changes between releases.
 
@@ -209,18 +210,33 @@ read is never counted as completed, and the cost check reads its own results fir
 before window 1.
 
 One-time setup, before window 1:
-1. On IBM Quantum Platform, open the **Instances** page and make sure your account has **only one instance, on the Open
-   Plan** (us-east). IBM charges only non-Open instances (such as Pay-As-You-Go); if any other instance exists, delete it
-   or stop here.
-2. Copy your API key and that instance's **CRN** (the long `crn:v1:...` string, not its name).
-3. Install the pinned packages (above), then run in Python on your own computer (the key never goes in this repository,
-   its logs or a chat):
+1. Sign in at [quantum.cloud.ibm.com](https://quantum.cloud.ibm.com) (IBM Quantum Platform, not the general IBM
+   Cloud console) and open the **Instances** page ([quantum.cloud.ibm.com/instances](https://quantum.cloud.ibm.com/instances)).
+   Make sure your account has **only one instance, on the Open Plan** (us-east). IBM charges only non-Open instances
+   (such as Pay-As-You-Go); if any other instance exists, delete it or stop here.
+2. Copy that instance's **CRN** (the long `crn:v1:bluemix:public:quantum-computing:...` string, not its name). The CRN
+   is an address, not a password.
+3. Install the pinned packages (above).
 
-```python
-from qiskit_ibm_runtime import QiskitRuntimeService
-QiskitRuntimeService.save_account(channel="ibm_quantum_platform", token="<API key>",
-                                  instance="<Open Plan instance CRN>", set_as_default=True)
-```
+Your API key is never saved. The commands that contact IBM (`check`, `cost`, `null`, `shortgap`, `retrieve`) ask for
+the CRN (or take `--instance CRN`) and then for the key at a hidden prompt; nothing appears as you paste it. The key
+goes straight to IBM's library for that run only, and is never written to disk, printed or logged. Do not use
+`save_account`: it stores the key in plain text. A saved account is never used; the runner only checks whether that
+file exists, without opening it, and warns if it does.
+
+The runner stops before asking for the key if a setting in the environment could send the key elsewhere, expose it,
+weaken the certificate checks or skip the plan check: `IAM_URL`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `SSLKEYLOGFILE`,
+`QISKIT_IBM_RUNTIME_LOG_FILE`, `QISKIT_IBM_RUNTIME_LOG_LEVEL=DEBUG`, `QISKIT_FUNCTIONS_EXPERIMENTAL`, `QISKIT_IBM_TOKEN`,
+any `GLOBAL_SEARCH*`, `GLOBAL_CATALOG*` or `RESOURCE_CONTROLLER*` setting, `IBM_CREDENTIALS_FILE`, `VCAP_SERVICES`, or an
+`ibm-credentials.env` file in the current or home folder (IBM's cloud SDK takes addresses for the plan lookup from
+these). A proxy on its own is allowed and mentioned: the connection stays encrypted end to end through it. The CRN must
+be a us-east one (Open Plan instances exist only there), and the key may contain only letters, digits, `-` and `_`.
+If you paste the key at the CRN prompt by mistake, it shows on screen: delete that key on IBM's API keys page.
+IBM's library prints "Loading account with the given token. A saved account will not be used."; that is expected.
+
+The safest habit is to create a key on the IBM Quantum Platform dashboard just before a window's commands and delete it
+on IBM's API keys page once they have finished (`retrieve`, if ever needed, works with a new key). IBM's optional
+promotion of extra free minutes is not needed for these tests and has not been tried with the runner.
 
 Then, from `experiments/`, start with the check, which sends nothing:
 
@@ -233,7 +249,8 @@ shows anything else, stop there: do not run `cost`.
 
 Add `--fake` to any command to rehearse locally on IBM's simulated chip; rehearsal files go to
 `logs/hardware/rehearsal/`, which git ignores and a real run never reads. `test_run_hardware.py` checks the safeguards:
-paid, trial and unknown instances, unnamed instances, rehearsal costs, the 300 s ceiling, the one-test-per-window rule
+paid, trial and unknown instances, wrong CRNs, the hidden key prompt (never saved, printed or asked for when a risky
+setting is present), rehearsal costs, the 300 s ceiling, the one-test-per-window rule
 and the shared qubit placement.
 
 **ER = EPR and the wording rule.** In holographic models, entanglement is tied to spacetime geometry, and ER = EPR
