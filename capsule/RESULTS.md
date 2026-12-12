@@ -121,6 +121,40 @@ attempts is limited to less than 1.0×10⁻³ of days (fewer than 3 expected hea
 only some bits of the headers to fewer than 7.5×10⁻³ of them. Limits are one-sided: (max(z,0)+1.645)/√(header bits)
 and −ln(0.05)/N for the share of days.
 
+## Hardware window 1: lab null test on IBM ibm_fez (12 Dec 2026)
+
+**Fixed before any hardware data.** [HARDWARE_PLAN_v3.txt](HARDWARE_PLAN_v3.txt) (SHA-256 `6b96ddb0…e705`) with
+addenda [A](HARDWARE_PLAN_v3_A.txt) and [B](HARDWARE_PLAN_v3_B.txt), all merged by 4 Dec 2026; the runner as merged in
+pull request #23 (`e30b404`), which passed an independent pre-run review. Both jobs ran on the free Open Plan instance
+(IBM reported plan "open", pricing "free") and each was sent only after a typed YES.
+
+**Cost check** (job `dcesdj5orb1c738ubb90`, 22:12 UTC): 2 × 2,000 shots of the null-test circuits, 3.0 s of chip time,
+so 0.750 ms per shot including the job's fixed overhead. With the plan's ×1.5 safety factor this sized the null test
+at 130,000 shots per arm (projected 292 s, under the 300 s ceiling; 140,000 would have projected 315 s).
+
+**Null test** (job `dcesj1torb1c738ubjkg`, sent 22:24 UTC): 26 alternating pubs of 10,000 shots (A, B, A, B, …), all on
+physical qubits 0–6 with 2 two-qubit gates in each arm, all 26 returned and readable; 71.0 s of chip time (0.273 ms per
+shot). Files: [ledger](logs/hardware/ledger.jsonl), [cost](logs/hardware/cost.json),
+[counts per pub](logs/hardware/null_ibm_fez_20261212T222531Z.json), [console](logs/hardware/window1_console.txt). The
+raw result objects (`.pkl`) are kept offline by the person who ran the jobs.
+
+| Arm | Shots | P(00) | Bob's record matches the description |
+|---|---|---|---|
+| A (flag tied to the Bell outcome) | 130,000 | 0.25686 | 0.4976 |
+| B (flag tied to two fresh coins) | 130,000 | 0.25790 | 0.4989 |
+
+**Result.** Null. Delta = P_A(00) − P_B(00) = −0.00104 ± 0.00171 (z = −0.61, two-sided p = 0.54). In the plan's
+presence × coupling model the 95% one-sided upper limit is ε < 1.5×10⁻². This bounds that one model only; the circuits
+contain no time loop. P(00) sits near 0.257 rather than 0.25 in both arms, from ordinary readout error, which cancels
+in Delta.
+
+**Checks recomputed independently from the counts:** every number above reproduces from the per-pub counts. The flag
+agrees with its arm's condition in 99.55% (A) and 99.56% (B) of shots, so the mid-circuit conditional ran as written in
+both arms. P(00) varies across pubs no more than chance allows (χ² = 3.0 and 9.6 on 12 degrees of freedom, p = 1.00
+and 0.66), so there is no sign of drift during the job. The ledger, cost file and data file name the same jobs.
+
+**Next.** Window 2 (short-gap test, part 1) is allowed from 28 days after the null test was sent, 9 Jan 2027 22:24 UTC.
+
 ## Forward batches: clarification fixed before any is scored (4 Dec 2026)
 
 [SCHEDULE_v2.txt](SCHEDULE_v2.txt), section 5, says that with about 90 days in a batch one exact match gives
@@ -156,6 +190,12 @@ python database_inbox.py file batch2.jsonl "NIST-beacon-2.0/chain2"
 The convention's z and match rate reproduce exactly. An independent audit (30 Nov 2026) re-downloaded all 11,520
 pulses from the live beacon (no gaps, no duplicates) and matched batches 1, 2 and the combined set to every printed
 digit; its control rank p values were 0.030, 0.726 and 0.438. The control values and rank p differ from run to run, because the salts are new each time.
+
+Hardware window 1, from the saved counts (from `experiments/`):
+
+```sh
+python run_hardware.py analyse ../logs/hardware/null_ibm_fez_20261212T222531Z.json
+```
 
 Run 2 (the CURBy archive is fixed, so the outputs reproduce exactly):
 

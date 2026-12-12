@@ -1,0 +1,48 @@
+Window 1 console output, 12 Dec 2026 (America/Los_Angeles; UTC-8), as printed by run_hardware.py on the
+person's computer. The instance CRN typed at the first prompt is left out (it holds the IBM account ID); the API key
+was typed at a hidden prompt and never printed. Earlier attempts that stopped at the sign-in step sent nothing and
+are not shown.
+
+> python run_hardware.py cost
+Open Plan instance CRN (the crn:v1:... string on IBM's Instances page): [CRN left out]
+Paste your IBM API key, then press Enter (nothing appears as you paste):
+qiskit_runtime_service._discover_account:WARNING:2026-12-12 14:10:40,987: Loading account with the given token. A saved account will not be used.
+instance: open-instance  plan: 'open'  pricing: 'free'
+chip: ibm_fez  (156 qubits, 0 jobs queued)
+IBM reports: 0 s used in this 28-day window, 600 s of free chip time left
+
+COST CHECK on ibm_fez: 4,000 shots of the null-test circuits.
+Expected 1-3 s of chip time; IBM stops it at 15 s. Free time left: 600 s.
+These shots only measure cost; they are not part of any result (plan section 3).
+Type YES to send this job to IBM: YES
+job dcesdj5orb1c738ubb90 sent; waiting...
+raw results saved: ...\capsule\experiments\..\logs\hardware\raw_cost_dcesdj5orb1c738ubb90.pkl
+
+cost check: 3.0 s of chip time (measured) -> 0.750 ms per shot (upper estimate)
+projected with x1.5 safety, against the 300 s ceiling per test:
+  window 1, null test: 130,000 shots per arm, 292 s
+  window 2, short-gap part 1 (gaps [0, 300] us): 50,000 shots per arm per gap, 270 s
+  window 3, short-gap part 2 (gaps [20, 100] us): 60,000 shots per arm per gap, 292 s
+
+> python run_hardware.py null
+Open Plan instance CRN (the crn:v1:... string on IBM's Instances page): [CRN left out]
+Paste your IBM API key, then press Enter (nothing appears as you paste):
+qiskit_runtime_service._discover_account:WARNING:2026-12-12 14:23:09,409: Loading account with the given token. A saved account will not be used.
+instance: open-instance  plan: 'open'  pricing: 'free'
+chip: ibm_fez  (156 qubits, 2 jobs queued)
+IBM reports: 3 s used in this 28-day window, 597 s of free chip time left
+IBM reports (re-checked just before sending): 3 s used in this 28-day window, 597 s of free chip time left
+
+NULL TEST on ibm_fez: 260,000 shots in 26 alternating pubs.
+Projected chip time (with x1.5 safety): 292 s. IBM stops it at 292 s.
+Free time left: 597 s of the free Open Plan allowance; this cannot be charged.
+Type YES to send this job to IBM: YES
+job dcesj1torb1c738ubjkg sent; waiting (queue times vary). If this is interrupted, the job still runs on IBM;
+fetch its result later with:  python run_hardware.py retrieve dcesj1torb1c738ubjkg
+raw results saved: ...\capsule\experiments\..\logs\hardware\raw_null_dcesj1torb1c738ubjkg.pkl
+raw data saved: ...\capsule\experiments\..\logs\hardware\null_ibm_fez_20261212T222531Z.json
+
+NULL TEST on ibm_fez: 130,000 + 130,000 shots, chip time 71.0 s
+  P_A(00) = 0.25686   P_B(00) = 0.25790   Delta = -0.00104 ± 0.00171  (z = -0.61)
+  95% upper limit on eps (presence x coupling model): 1.50e-02
+  Bob's record matches the description: A 0.4976, B 0.4989  (ordinary QM: 0.5 each)

@@ -139,8 +139,10 @@ than 7.5×10⁻³ of header bits steered.
 
 ## Quantum-hardware experiments (`experiments/`)
 
-These run on IBM's simulated Heron chip (FakeTorino) by default, and every number they print so far comes from that
-simulation, not from real hardware. Only `run_hardware.py` (below) sends anything to IBM. The 10-qubit plan is far too
+These run on IBM's simulated Heron chip (FakeTorino) by default. Only `run_hardware.py` (below) sends anything to IBM.
+Window 1 ran on real hardware on 12 Dec 2026: the cost check and the null test on ibm_fez, free Open Plan. The null
+test was null (Delta = −0.00104 ± 0.00171, z = −0.61; ε < 1.5×10⁻², 95%); details and files in
+[RESULTS.md](RESULTS.md). The short-gap tests (windows 2 and 3) have not run yet. The 10-qubit plan is far too
 large for the free tier and has no hardware path yet; it would need its own pre-registered plan. Section numbers in the scripts refer to the unpublished study "A Hybrid Time-Loop Machine",
 which is not in this repository.
 
