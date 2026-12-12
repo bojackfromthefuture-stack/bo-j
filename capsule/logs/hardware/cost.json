@@ -1,0 +1,19 @@
+{
+ "backend": "ibm_fez",
+ "job_id": "dcesdj5orb1c738ubb90",
+ "shots": 4000,
+ "qubits": [
+  0,
+  1,
+  2,
+  3,
+  4,
+  5,
+  6
+ ],
+ "chip_seconds": 3.0,
+ "per_shot_seconds": 0.00075,
+ "measured": true,
+ "measured_utc": "2026-12-12T22:12:35.665121+00:00",
+ "fake": false
+}

@@ -47,7 +47,9 @@ histories are the ones where the past self already holds the answer.
 [`capsule/`](capsule/) looks for a real channel to the past. A published convention
 ([CONVENTION_v1.txt](capsule/CONVENTION_v1.txt), SHA-256 `ebdf5676…2374d`) invites any future sender able to
 steer past quantum outcomes to bias public quantum-randomness archives such as the NIST beacon. There are also
-small experiments written for IBM quantum hardware, so far run only on IBM's simulated chip. Results so far: three batches of NIST pulses
+small experiments for IBM quantum hardware; the first, a lab null test, ran on IBM's ibm_fez chip on 12 Dec 2026
+(free Open Plan) and was null: no difference between the test and control arms (z = −0.61; ε < 1.5×10⁻² in the plan's
+model). Results so far: three batches of NIST pulses
 (about 9.5 days) and CURBy-Q's entire Bell-test archive (21.4 million bits in all), null, with fewer than 5.5×10⁻⁴ of
 the bits steered ([RESULTS.md](capsule/RESULTS.md)). A second convention
 ([CONVENTION_v2.txt](capsule/CONVENTION_v2.txt), SHA-256 `7dd05fe9…6a5c`) asks instead for one 16-bit header a day, so
