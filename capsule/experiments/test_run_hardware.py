@@ -1,5 +1,5 @@
 """Checks that run_hardware.py's money safeguards stop before anything is sent.  python -m pytest test_run_hardware.py"""
-import sys, types
+import os, sys, types
 import pytest
 for _m in ("qiskit", "qiskit_aer", "qiskit_ibm_runtime"):   # the capsule experiments need these; chronopost does not
     pytest.importorskip(_m)
@@ -916,3 +916,110 @@ def test_key_is_blanked_from_the_two_printed_error_messages(tmp_path, monkeypatc
     out = capsys.readouterr().out
     assert "could not save the raw results" in out and "The analysis failed" in out
     assert KEY not in out and out.count("<key>") == 2
+
+
+class _ApiError(Exception):
+    def __init__(self, msg, status):
+        super().__init__(msg)
+        self.status_code = status
+
+
+@pytest.mark.parametrize("cause,expect", [
+    (_ApiError("Provided API key could not be found", 400), "IBM rejected the key"),
+    (_ApiError("Too many requests", 429), "temporary problem"),
+    (_ApiError("Service unavailable", 503), "temporary problem"),
+    (type("ConnectionError", (Exception,), {})("Max retries exceeded"), "could not reach IBM"),
+    (ValueError("something else"), "not one of the usual ones")])
+def test_sign_in_failure_shows_ibms_underlying_reason(cause, expect):
+    """The library's generic 'Unable to retrieve instances' hides the real cause; the runner shows it (blanked)."""
+    def raising(*a, **k):
+        try:
+            raise cause
+        except Exception as inner:
+            raise RuntimeError("Unable to retrieve instances. Please check that you are using a valid API token.") \
+                from inner
+    FakeQRS.raise_with = None
+    orig = FakeQRS.__init__
+    try:
+        FakeQRS.__init__ = lambda self, **kw: raising()
+        with pytest.raises(SystemExit) as e:
+            RH.connect()
+    finally:
+        FakeQRS.__init__ = orig
+    msg = str(e.value)
+    assert expect in msg and type(cause).__name__ in msg and "Nothing was sent" in msg
+
+
+def test_ibm_reason_blanks_the_key(monkeypatch):
+    monkeypatch.setattr(RH, "_SECRETS", [KEY])
+    try:
+        try:
+            raise _ApiError(f"bad apikey={KEY}", 401)
+        except Exception as inner:
+            raise RuntimeError("Unable to retrieve instances.") from inner
+    except RuntimeError as e:
+        text = RH.ibm_reason(e)
+    assert KEY not in text and "<key>" in text and "HTTP status 401" in text
+
+
+def test_ctrl_d_at_the_yes_prompt_sends_nothing(monkeypatch):
+    import builtins
+    monkeypatch.setattr(builtins, "input", lambda prompt="": (_ for _ in ()).throw(EOFError))
+    with pytest.raises(SystemExit, match="Not sent"):
+        RH.confirm("summary", types.SimpleNamespace(fake=False))
+
+
+def test_cut_short_cost_file_stops_cleanly(tmp_path, monkeypatch):
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    (tmp_path / "cost.json").write_text("")
+    with pytest.raises(SystemExit, match="cannot be read"):
+        RH.load_cost(types.SimpleNamespace(fake=False))
+
+
+def test_cost_file_is_written_whole_then_renamed(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    args = types.SimpleNamespace(fake=False, instance=None)
+
+    class Job:
+        def job_id(self):
+            return "C9"
+
+        def result(self):
+            return [object(), object()]
+
+    class Sampler:
+        def run(self, pubs):
+            return Job()
+    monkeypatch.setattr(RH, "setup", lambda a, chip=None: (None, types.SimpleNamespace(name="ibm_x"), {}))
+    monkeypatch.setattr(RH, "usage", lambda s, when="": (600, 0))
+    monkeypatch.setattr(RH, "compile_same_layout", lambda b, c: (c, [0]))
+    monkeypatch.setattr(RH, "confirm", lambda text, a: None)
+    monkeypatch.setattr(RH, "sampler_for", lambda b, cap: Sampler())
+    monkeypatch.setattr(RH, "counts_from", lambda r, c: {"0 0 00 0 0": 1})
+    monkeypatch.setattr(RH, "save_raw", lambda *a: None)
+    monkeypatch.setattr(RH, "job_seconds", lambda job, wait=True: 3.0)
+    written = []
+    real_replace = os.replace
+    monkeypatch.setattr(os, "replace", lambda a, b: (written.append((a, b)), real_replace(a, b))[1])
+    RH.mode_cost(args)
+    assert written == [(str(tmp_path / "cost.json.tmp"), str(tmp_path / "cost.json"))]
+    assert json.loads((tmp_path / "cost.json").read_text())["chip_seconds"] == 3.0
+    assert not (tmp_path / "cost.json.tmp").exists()
+
+
+def test_check_says_how_to_resolve_unfinished_cost_checks(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    args = types.SimpleNamespace(fake=False)
+
+    def write(rows):
+        (tmp_path / "ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    write([{"kind": "cost", "status": "sending"}, {"kind": "cost", "status": "sent", "job_id": "C1"}])
+    assert "run  python run_hardware.py cost" in "\n".join(RH.unresolved_lines(args))
+    write([{"kind": "cost", "status": "sending"}, {"kind": "cost", "status": "sent", "job_id": "C1"},
+           {"kind": "cost", "status": "done", "job_id": "C1"},
+           {"kind": "cost", "status": "sending"}, {"kind": "cost", "status": "sent", "job_id": "C2"}])
+    (tmp_path / "cost.json").write_text('{"job_id": "C1"}')
+    text = "\n".join(RH.unresolved_lines(args))
+    assert "job C2" in text and "nothing needs doing" in text and "C1" in text

@@ -235,6 +235,8 @@ these). A proxy on its own is allowed and mentioned: the connection stays encryp
 be a us-east one (Open Plan instances exist only there), and the key may contain only letters, digits, `-` and `_`.
 If you paste the key at the CRN prompt by mistake, it shows on screen: delete that key on IBM's API keys page.
 IBM's library prints "Loading account with the given token. A saved account will not be used."; that is expected.
+If sign-in fails, the runner shows the reason IBM's library wrapped (its HTTP status or network error, with the key
+blanked) and what it means: a rejected key, a temporary problem at IBM (try again in a minute), or no connection.
 
 The safest habit is to create a key on the IBM Quantum Platform dashboard just before a window's commands and delete it
 on IBM's API keys page once they have finished (`retrieve`, if ever needed, works with a new key). IBM's optional
