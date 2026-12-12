@@ -205,6 +205,34 @@ def read_key():
     return key
 
 
+def ibm_reason(e):
+    """IBM's library wraps the real failure (a status code from IBM, or a network error) in a generic message. Return
+    the wrapped causes, blanked of the key, and what each kind of failure means, so the person knows what to do."""
+    chain, seen, x = [], set(), e
+    while x is not None and id(x) not in seen and len(chain) < 4:
+        seen.add(id(x))
+        chain.append(x)
+        x = x.__cause__ or x.__context__
+    status = next((getattr(c, "status_code", None) for c in chain if getattr(c, "status_code", None)), None)
+    if status is None:
+        status = next((getattr(getattr(c, "response", None), "status_code", None) for c in chain
+                       if getattr(getattr(c, "response", None), "status_code", None)), None)
+    names = {type(c).__name__ for c in chain}
+    if status in (400, 401, 403):
+        meaning = ("IBM rejected the key, or the key has no access to this instance: check it on IBM's API keys page,\n"
+                   "or create a new one.")
+    elif status == 429 or (status and status >= 500):
+        meaning = "IBM's service had a temporary problem: wait a minute or two and try again with the same key."
+    elif names & {"ConnectionError", "ConnectTimeout", "ReadTimeout", "Timeout", "SSLError", "ProxyError",
+                  "MaxRetryError", "NameResolutionError", "NewConnectionError"}:
+        meaning = ("this computer could not reach IBM (internet connection, firewall, proxy or antivirus): check the\n"
+                   "connection and try again.")
+    else:
+        meaning = "the cause is not one of the usual ones: send the lines above as they are."
+    lines = [f"  {type(c).__name__}: {scrub(str(c))[:200]}" for c in chain]
+    return "\n".join(lines) + (f"\n  (HTTP status {status})" if status else "") + "\nWhat it means: " + meaning
+
+
 def connect(instance=None):
     """Return (service, info). Refuse anything that is not an explicit Open Plan instance.
 
@@ -220,9 +248,8 @@ def connect(instance=None):
     try:
         service = QiskitRuntimeService(channel="ibm_quantum_platform", token=key, instance=crn)
     except Exception as e:
-        sys.exit(f"STOP: IBM could not be reached, or did not accept this key and instance ({type(e).__name__}: "
-                 f"{scrub(str(e))[:300]}).\nCheck the internet connection, that the key is current and that the CRN "
-                 "is the Open Plan instance's. Nothing was sent.")
+        sys.exit("STOP: IBM could not be reached, or did not accept this key and instance. IBM's library reports:\n" +
+                 ibm_reason(e) + "\nNothing was sent.")
     del key
     entry = next((i for i in service.instances() if i.get("crn") == crn), None)
     if entry is None:
@@ -468,7 +495,11 @@ def confirm(text, args):
     if args.fake:
         print("(rehearsal: no confirmation needed)")
         return
-    if input("Type YES to send this job to IBM: ").strip() != "YES":
+    try:
+        answer = input("Type YES to send this job to IBM: ")
+    except EOFError:                              # Ctrl-D, or Ctrl-Z then Enter on Windows
+        answer = ""
+    if answer.strip() != "YES":
         sys.exit("Not sent.")
 
 
@@ -505,8 +536,12 @@ def load_cost(args):
     p = os.path.join(out_dir(args), "cost.json")
     if not os.path.exists(p):
         sys.exit("STOP: run the cost check first:  python run_hardware.py cost" + (" --fake" if args.fake else ""))
-    with open(p) as f:
-        cost = json.load(f)
+    try:
+        with open(p) as f:
+            cost = json.load(f)
+    except (OSError, ValueError):
+        sys.exit("STOP: cost.json cannot be read (it may have been cut short). Nothing was sent. Run the cost check\n"
+                 "again:  python run_hardware.py cost" + (" --fake" if args.fake else ""))
     if not args.fake and (cost.get("fake") or not cost.get("measured")):
         sys.exit("STOP: the saved cost is not a measurement from a real chip. Run:  python run_hardware.py cost")
     return cost
@@ -555,7 +590,11 @@ def unresolved_lines(args):
                        f"). Resolve with: {todo}")
     note = unresolved_cost_note(args).strip()
     if note:
-        out.append(note.replace("This would be a new, separate cost check.", "").strip())
+        done = [e for e in ledger(args) if e.get("kind") == "cost" and e.get("status") == "done"]
+        todo = (f"nothing needs doing: the tests use cost check {done[-1].get('job_id')}, recorded earlier."
+                if done and os.path.exists(os.path.join(out_dir(args), "cost.json")) else
+                "no cost is recorded yet, so run  python run_hardware.py cost  before the next test.")
+        out.append(note.replace("This would be a new, separate cost check.", "").strip() + "\nResolve with: " + todo)
     return out
 
 
@@ -642,8 +681,10 @@ def mode_cost(args):
                chip_seconds=used, per_shot_seconds=per_shot, measured=measured,
                measured_utc=datetime.now(timezone.utc).isoformat(), fake=bool(args.fake))
     os.makedirs(out_dir(args), exist_ok=True)
-    with open(os.path.join(out_dir(args), "cost.json"), "w") as f:
-        json.dump(rec, f, indent=1)
+    path = os.path.join(out_dir(args), "cost.json")
+    with open(path + ".tmp", "w") as f:           # written whole, then renamed: an interruption never leaves a
+        json.dump(rec, f, indent=1)               # half-written cost.json (os.replace is atomic)
+    os.replace(path + ".tmp", path)
     label = "measured" if measured else "ASSUMED for the rehearsal, not measured"
     print(f"\ncost check: {used:.1f} s of chip time ({label}) -> {per_shot * 1e3:.3f} ms per shot (upper estimate)")
     print(f"projected with x{SAFETY} safety, against the {TEST_CEILING} s ceiling per test:")
