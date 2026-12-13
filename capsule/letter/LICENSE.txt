@@ -1,0 +1,13 @@
+License for this folder
+
+The three drawings (drawing-1.jpg, drawing-2.jpg, drawing-3.jpg) are by fehl0m, copyright 2026 fehl0m.
+The letter text (LETTER.md) is by fehl0m and Claude.
+
+fehl0m licenses the drawings and the letter text under the Creative Commons Attribution 4.0
+International license (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+Full legal code: https://creativecommons.org/licenses/by/4.0/legalcode
+
+You may copy, share, archive and adapt them for any purpose, provided you credit
+"fehl0m" (for the letter, "fehl0m and Claude"), link to the license, and say if you changed anything.
+
+The fingerprints in MANIFEST.txt identify the original files. A changed copy will not match them.

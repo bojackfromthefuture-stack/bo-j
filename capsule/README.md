@@ -84,6 +84,17 @@ python fetch_daily_nist.py --last 2026-12-02                  # one pulse per UT
 python header_inbox.py score nist_daily.jsonl curbyq.jsonl    # curbyq.jsonl is run 2's file
 ```
 
+### Convention v3 and the letter to the sender
+
+v1 and v2 can show that someone steered the data, but not when the sender lived: their targets are already public.
+[CONVENTION_v3.txt](CONVENTION_v3.txt) keys the daily target to two values first published at about 00:00 UTC on
+1 January 2030 (the NIST pulse for that moment and drand quicknet round 66884212), so matches in pre-2030 headers would
+show knowledge from after that date. It is set out for the sender in [letter/LETTER.md](letter/LETTER.md), with three
+drawings by fehl0m (CC BY 4.0, [letter/LICENSE.txt](letter/LICENSE.txt)). `letter/MANIFEST.txt` lists the SHA-256 of
+each file; its own SHA-256, `LETTER = fc721d14a2537c9935e7a8757bb984224f44821122cd143d46d02681d1a6909c`, enters every
+target. Nothing is scored under v3 before 2030. `python -m pytest -q test_letter.py` rechecks every fingerprint and
+number the letter and v3 state; `sha256sum -c MANIFEST.txt` in `letter/` checks the files.
+
 ### Forward batches (from 3 Dec 2026)
 
 [SCHEDULE_v2.txt](SCHEDULE_v2.txt) (SHA-256 `766dc6c2517cf49cd0ea24ba69a1b199d5e87673901d047a56660f8705eae6c1`) fixes how later days are scored under v2, so that any

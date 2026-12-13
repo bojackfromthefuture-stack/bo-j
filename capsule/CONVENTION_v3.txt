@@ -1,0 +1,67 @@
+ENTANGLEMENT TIME CAPSULE - DATABASE RECEIVER CONVENTION v3 (2030 KEYED REPLY)
+
+1. Purpose
+   A reply rule whose targets nobody can know before 1 January 2030. A sender that matches them in
+   records made before that date shows that it knew something from after it. This is the rule set out in
+   letter/LETTER.md ("How to reply"); this file states it in full. CONVENTION_v1.txt and CONVENTION_v2.txt
+   stay in force beside it. If this file and the letter ever seem to differ, this file governs.
+
+2. The key
+   N2030  The outputValue of the NIST Randomness Beacon 2.0 pulse returned for the time
+          2030-01-01T00:00:00.000Z (GET /beacon/2.0/pulse/time/1893456000000): the pulse at that moment
+          or the next one. Written as 128 uppercase hexadecimal characters.
+   D2030  The randomness of drand round 66884212 on the quicknet chain, chain hash
+          52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971 (genesis 1692803367, period
+          3 s, so round 66884212 is scheduled for 2030-01-01T00:00:00Z). Written as 64 lowercase
+          hexadecimal characters.
+   A value counts as publicly available if it can be obtained from its operator's public service, or
+   from any public copy whose signature verifies (NIST: the pulse signature against NIST's published
+   certificate; drand: the round signature against the chain's public key).
+   KEY = SHA-512( UTF-8( "ENTANGLEMENT-TIME-CAPSULE/v3-key|NIST=" + N2030 + "|drand=" + D2030 ) ),
+   written as 128 lowercase hexadecimal characters.
+   If either value is not publicly available by 2030-07-01T00:00:00Z, the four characters "none" stand
+   in its place. If neither is available by then, this convention lapses and no score is made under it.
+   A report under this convention states whether "none" was used, and for which value: in that case one
+   operator alone could have known KEY in advance.
+
+3. The letter
+   LETTER = fc721d14a2537c9935e7a8757bb984224f44821122cd143d46d02681d1a6909c
+   This is the SHA-256 of the exact bytes of letter/MANIFEST.txt, which lists the SHA-256 of
+   letter/LETTER.md, letter/LICENSE.txt and the three drawings letter/drawing-1.jpg, drawing-2.jpg and
+   drawing-3.jpg. It is used as 64 lowercase hexadecimal characters.
+
+4. Header and target
+   SOURCE is "NIST-beacon-2.0" or "CURBy-Q". The header pulse and the header of UTC day D are exactly as
+   CONVENTION_v2.txt sections 2 and 3 define them (16 bits, most significant bit first; a day without a
+   header pulse has no header). SALT3 = "ENTANGLEMENT-TIME-CAPSULE/v3". The target of SOURCE on day D is
+   the first 16 bits of
+     SHA-512( UTF-8( SALT3 + "|" + KEY + "|" + LETTER + "|" + SOURCE + "|" + D ) ),
+   most significant bit first, with D written YYYY-MM-DD.
+
+5. Days scored
+   Every UTC day with a header, up to and including 2029-12-31: NIST Beacon 2.0 from its first pulse
+   (23 Jul 2018), CURBy-Q from its first round. Days on or after 2030-01-01 are not scored under this
+   convention. Before 2030 there are at most 4,180 NIST days; CURBy-Q had 281 days with a header when last
+   downloaded (30 Nov 2026), its last round on 22 Aug 2025.
+
+6. Statistic, controls and thresholds
+   As CONVENTION_v2.txt sections 4, 5 and 6, applied to the days of section 5 above: K = the number of
+   headers equal to their targets in all 16 bits, over all N headers of both sources together,
+   K ~ Binomial(N, 2^-16) under ordinary quantum mechanics, exact one-sided p = P(K' >= K), also reported
+   for each source alone; M and z as secondary; at least 200 fresh control salts in place of SALT3.
+   p <= 1.35e-3: evidence. p <= 2.87e-7: a candidate, never a detection.
+   For 3,467 <= N <= 8,579 these are K >= 3 (evidence) and K >= 5 (candidate). At N = 4,461 the chance
+   of K >= 3 is 5.0e-5 and of K >= 5 is 1.1e-8.
+   A candidate cannot replicate on later days, as v2 asks, because every day scored is before 2030.
+   Instead it must be rescored independently from the archive copies saved with Bitcoin timestamps
+   before 2030, and checked by independent groups, before it is called anything more.
+
+7. Scoring
+   Once KEY can be computed, on or after 2030-01-01, it is computed and every day of section 5 in both
+   archives is scored once, and the result is published whatever it is, with the counts, the data and the
+   code. Before 2030 the archives are copied and the copies timestamped in Bitcoin, so the pre-2030
+   records cannot later be said to have changed.
+
+8. Expected result
+   Ordinary physics predicts K close to N 2^-16, about 0.07, and a null result. A null result cannot
+   distinguish "nature does not post-select" from "no sender chose to send".
