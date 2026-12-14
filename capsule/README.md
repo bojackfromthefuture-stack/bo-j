@@ -90,12 +90,12 @@ v1 and v2 can show that someone steered the data, but not when the sender lived:
 [CONVENTION_v3.txt](CONVENTION_v3.txt) keys the daily target to two values that first become public around the start
 of 1 January 2030: drand quicknet round 66884212 and the first Bitcoin block whose median time is at or after that
 moment. Nobody can know or choose that block's hash before it is mined, and drand's value cannot be biased. Only headers
-in this project's own copies of the archives count: published here, saved to Software Heritage and committed to Bitcoin
-before that block, each proving it holds the day's first pulse. So matches in them would show knowledge of a key that
+in this project's own copies of the archives count: listed in `copies/INDEX.txt` and saved to Software Heritage with
+completed Bitcoin timestamps by 21:00 UTC on 31 December 2029, each proving it holds the day's first pulse. So matches in them would show knowledge of a key that
 did not yet exist. The rule is set out for the sender in [letter/LETTER.md](letter/LETTER.md), with three drawings by
 fehl0m (CC BY 4.0, [letter/LICENSE.txt](letter/LICENSE.txt)). `letter/MANIFEST.txt` lists the SHA-256 of each file;
-its own SHA-256, `LETTER = 2bd14ad97ab699758bcb2b7fbec48dbd2e82e614f683e0cfa59379d2584c9630`, enters every target. CONVENTION_v3.txt's SHA-256 is
-`9d2b6227d30f312d5c3d43e39e5e8dd36c2ff7a7d7711e97b06e6c2aecf81be4`. Nothing is scored under v3 before 2030. `python -m pytest -q test_letter.py` checks
+its own SHA-256, `LETTER = d4683bd23cfd37596a0d8178661e3af466c0cecff5100ae723699b9ed0cac67c`, enters every target. CONVENTION_v3.txt's SHA-256 is
+`73a9ee94b992c1b38e490b605cac317c33ef74dd989bfecaa910a6e02b17ed33`. Nothing is scored under v3 before 2030. `python -m pytest -q test_letter.py` checks
 the fingerprints, the worked examples and threshold table in v3, the key moment and the drawings' bytes; `sha256sum -c
 MANIFEST.txt` in `letter/` checks the files.
 

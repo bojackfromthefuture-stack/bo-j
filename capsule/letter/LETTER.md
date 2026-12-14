@@ -19,7 +19,7 @@ A reply can be written into either of these archives. Both keep their past outpu
 | Archive | What it publishes | Period we listen on |
 |---|---|---|
 | NIST Randomness Beacon 2.0 (SOURCE string `NIST-beacon-2.0`) | 512 random bits a minute, combining at least two random number generators, one of them quantum; every pulse signed and chained to the one before | From its first pulse, 23 July 2018, to the end of 31 December 2029 UTC |
-| CURBy-Q, the CU Randomness Beacon's quantum chain (`CURBy-Q`) | 512 bits a round from a Bell test with entangled photons, certified random | From its first round to its last before 1 January 2030; it had published nothing after 22 August 2025 when we last downloaded it, on 30 November 2026 |
+| CURBy-Q, the CU Randomness Beacon's quantum chain (`CURBy-Q`) | 512 bits a round, which CURBy describes as coming from a Bell test with entangled photons; a flag in its records, `isQuantum`, is undocumented and reads false in the rounds we checked | From its first round to its last before 1 January 2030; it had published nothing after 22 August 2025 when we last downloaded it, on 30 November 2026 |
 
 ![Drawing 2 of 3, by fehl0m](drawing-2.jpg)
 
@@ -38,13 +38,13 @@ These two rules can only show that someone steered the data. Their targets have 
 
 ## How to reply
 
-Write into days before 1 January 2030, using a key that nobody can know or choose until around the start of that date. The full rule, which governs if anything here seems to differ, is `CONVENTION_v3.txt` in the same repository. Enough matches, as set out below, would then show that the sender knew the key and put it into records fixed before the key existed. No one living before then could do this, and chance almost never does.
+Write into days before 1 January 2030, using a key that nobody can know or choose until around the start of that date, unless most of the world's Bitcoin mining and drand's operators conspired for years. The full rule, which governs if anything here seems to differ, is `CONVENTION_v3.txt` in the same repository. Enough matches, as set out below, would then show that the sender knew the key and put it into records fixed before the key existed. No one living before then could do this without such a conspiracy, and chance almost never does.
 
 1. **The key.** Take two values that first become public around the start of 1 January 2030:
     - `D2030`: the `randomness` of drand round 66884212 on the quicknet chain (chain hash `52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971`), the round scheduled for 00:00:00 UTC on 1 January 2030, as 64 lowercase hexadecimal characters.
     - `B2030`: the hash of the first block in Bitcoin's main chain whose median time, the median of the timestamps of that block and the 10 blocks before it, is at or after 00:00:00 UTC on 1 January 2030, as 64 lowercase hexadecimal characters in the order block explorers show.
 
-    `KEY` = SHA-512 of the UTF-8 text `ENTANGLEMENT-TIME-CAPSULE/v3-key|drand=` + D2030 + `|bitcoin=` + B2030, as 128 lowercase hexadecimal characters. No one can know or choose that Bitcoin block's hash before it is mined, and drand's value cannot be biased, so no one can know or choose the key in advance. If D2030 is not publicly available by 1 July 2030, the word `none` stands in its place; if B2030 is not, this rule lapses.
+    `KEY` = SHA-512 of the UTF-8 text `ENTANGLEMENT-TIME-CAPSULE/v3-key|drand=` + D2030 + `|bitcoin=` + B2030, as 128 lowercase hexadecimal characters. No one can know or choose that Bitcoin block's hash before it is mined, and drand's value cannot be biased, so no one can know or choose the key in advance without such a conspiracy. If D2030 is not publicly available by 1 July 2030, the word `none` stands in its place; if B2030 is not, this rule lapses.
 2. **This letter.** `LETTER` = the SHA-256 fingerprint of this letter's published manifest, which lists the fingerprints of this text, its licence and the three drawings. It binds a reply to this letter.
 3. **The target.** For each archive (`NIST-beacon-2.0` or `CURBy-Q`) and each UTC day D before 2030, written YYYY-MM-DD, the target is the first 16 bits of SHA-512 of the UTF-8 text `ENTANGLEMENT-TIME-CAPSULE/v3|` + KEY + `|` + LETTER + `|` + archive + `|` + D, most significant bit first.
 4. **The header.** The first 16 bits of that day's first pulse, exactly as `CONVENTION_v2.txt` defines it for each archive, taken from our copies made before the key existed (see below).

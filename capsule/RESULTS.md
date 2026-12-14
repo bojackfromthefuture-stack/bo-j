@@ -38,7 +38,7 @@ Scored under [CONVENTION_v1.txt](CONVENTION_v1.txt) as fixed for this source by 
 and [CURBY_NOTE_v1_A.txt](CURBY_NOTE_v1_A.txt), both committed before any CURBy output was scored. Downloaded
 30 Nov 2026 with `fetch_curby.py`; the run's console output is in [logs/run2_curby_console.txt](logs/run2_curby_console.txt).
 
-**Data.** Rounds 1–28,297, every round CURBy-Q completed up to 22 Aug 2025, when it went offline.
+**Data.** Rounds 1–28,297 (round 0 was missed; see [CURBY_NOTE_v1_B.txt](CURBY_NOTE_v1_B.txt)), up to 22 Aug 2025, when it went offline.
 
 | Rounds | Count |
 |---|---|
@@ -200,7 +200,7 @@ python run_hardware.py analyse ../logs/hardware/null_ibm_fez_20261212T222531Z.js
 Run 2 (the CURBy archive is fixed, so the outputs reproduce exactly):
 
 ```sh
-python fetch_curby.py
+python fetch_curby.py --first 1        # run 2 began at round 1; see CURBY_NOTE_v1_B.txt
 python database_inbox.py file curbyq.jsonl CURBy-Q
 python database_inbox.py file curbyq_64only.jsonl CURBy-Q
 ```

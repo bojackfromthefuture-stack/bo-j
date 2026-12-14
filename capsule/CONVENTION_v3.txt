@@ -32,14 +32,16 @@ ENTANGLEMENT TIME CAPSULE - DATABASE RECEIVER CONVENTION v3 (2030 KEYED REPLY)
    B2030, and drand can only publish it or withhold it, which at most doubles p. The miner of the B2030
    block could discard blocks to choose among a few keys, each at the cost of a whole block, which is
    negligible. Together, drand and the miner choose among at most 2(m+1) keys for m discarded blocks,
-   which multiplies p by at most that factor; a candidate would need about 87 million keys. The one
-   remaining route would be a party that mined, in secret and for years, a chain with more proof of work
-   than the public one, which needs most of the world's Bitcoin mining power, and that also controlled an
-   archive's output before 2030. Apart from that route, the scored records are fixed, by section 5,
-   before anyone can know or choose KEY.
+   which multiplies p by at most that factor; a candidate would need about 87 million keys. Even a party
+   with most of the world's mining power, mining in secret, gets only one key per block it mines at the
+   B2030 height, far short of the roughly 20,000 keys an even chance of evidence needs; such a party
+   could at most void the result, by reorganising the blocks that hold the copies' proofs. Only a party
+   that had, for years, most of the world's mining power, a threshold of drand's nodes and control of an
+   archive's output together could know KEY early and steer that archive's headers. Short of that, the
+   scored records are fixed, by section 5, before anyone can know or choose KEY.
 
 3. The letter
-   LETTER = 2bd14ad97ab699758bcb2b7fbec48dbd2e82e614f683e0cfa59379d2584c9630
+   LETTER = d4683bd23cfd37596a0d8178661e3af466c0cecff5100ae723699b9ed0cac67c
    This is the SHA-256 of the exact bytes of letter/MANIFEST.txt, which lists the SHA-256 of
    letter/LETTER.md, letter/LICENSE.txt and the three drawings letter/drawing-1.jpg, drawing-2.jpg and
    drawing-3.jpg. It is used as 64 lowercase hexadecimal characters.
@@ -53,25 +55,27 @@ ENTANGLEMENT TIME CAPSULE - DATABASE RECEIVER CONVENTION v3 (2030 KEYED REPLY)
    most significant bit first, with D written YYYY-MM-DD and KEY and LETTER in lower case.
 
 5. Copies and the days scored
-   A copy is a file of pulses made by this project. A copy counts only if all of these hold:
-   (i)   it is listed, with its SHA-256, in capsule/copies/INDEX.txt on the default branch of this
-         repository (ccr-98809c42-ig5pwq), and INDEX.txt, the copy and the copy's completed
-         OpenTimestamps proof are all in a Software Heritage snapshot of that branch taken before
-         2029-12-31T21:00:00Z. Files reachable only from other branches, tags, pull requests or forks
-         are not copies;
-   (ii)  that completed proof, obtained through at least two public OpenTimestamps calendars not run by
-         this project, shows the copy's SHA-256 committed in a block of Bitcoin's main chain, as defined
-         in section 2, of lower height than the B2030 block;
-   (iii) every pulse in it verifies, using only what the copy holds:
-         NIST: its signature verifies against the certificate NIST names for it (certificateId) or
-               documents as the correct one for it, whether or not that certificate has since expired,
-               and its outputValue equals SHA-512 of the signed fields followed by the signature, as NIST
-               specifies for Beacon 2.0. The copy holds each certificate used, and only certificates NIST
-               published or documented before 2030-01-01 count;
+   Every file listed in capsule/copies/INDEX.txt, as that file stands in the last Software Heritage
+   snapshot, taken before 2029-12-31T21:00:00Z, of the origin
+   https://github.com/bojackfromthefuture-stack/bo-j on branch ccr-98809c42-ig5pwq, is a copy, whatever
+   the repository's name or default branch later becomes. That snapshot is called "the snapshot" below.
+   A copy counts only if all of these hold:
+   (i)   that INDEX.txt gives its SHA-256, and the copy and its completed OpenTimestamps proof were in the
+         snapshot. Later changes to INDEX.txt, the branch or the repository, and files reachable only
+         from other branches, tags, pull requests or forks, do not count;
+   (ii)  that completed proof shows the copy's SHA-256 committed in a block of Bitcoin's main chain, as
+         defined in section 2, of lower height than the B2030 block;
+   (iii) every pulse in it verifies, using only what the copy and the snapshot hold:
+         NIST: its signature verifies against a certificate the copy holds whose SHA-512 is listed in
+               capsule/copies/CERTS.txt in the snapshot, whether or not that certificate has since
+               expired, and its outputValue equals SHA-512 of the signed fields followed by the
+               signature, as NIST specifies for Beacon 2.0;
          CURBy-Q: its chain field is the CID in CURBY_NOTE_v1.txt; its CID equals the CIDv1 (dag-cbor,
-               sha3-512) of its content; and its compact JWS signature verifies with the key in that
-               chain's record, over the sha3-512 digest of the DAG-CBOR encoding of its content, as
-               @twine-protocol/twine-core 0.1.0 (verifySignature) does. The copy holds the chain record.
+               sha3-512) of the DAG-CBOR encoding of its whole value (content and signature); and its
+               compact JWS signature (RS256) verifies with the key in that chain's record, the payload
+               being the sha3-512 multihash (bytes 0x14 0x40, then the 64-byte digest) of the DAG-CBOR
+               encoding of its content, as @twine-protocol/twine-core 0.1.0 (fromJSON, verifySignature)
+               does. The copy holds the chain record, whose CID is computed the same way.
    The header pulse of a day is the one the copy holds, and it counts only if the copy proves that it
    is the day's first pulse:
      NIST: the copy also holds the pulse whose outputValue equals the header pulse's "previous" value,
@@ -81,11 +85,12 @@ ENTANGLEMENT TIME CAPSULE - DATABASE RECEIVER CONVENTION v3 (2030 KEYED REPLY)
            the chain's first pulse, index 0, if that is dated on day D) to the header pulse; their
            indices (data.content.index) are consecutive; each pulse's links[0] is the CID of the pulse
            before it; and the header pulse is the first "randomness" pulse in that run dated on day D.
-   Every copy listed in INDEX.txt is used. If any listed copy fails (ii) or (iii), no day it holds is
-   scored. A day is scored only if every listed copy that holds it gives the same header pulse with a
-   valid first-pulse proof. A pulse that is in no listed copy is ignored, even if an archive later shows
-   one dated before 2030. Everything that decides which days are scored is therefore public and fixed by
-   2029-12-31T21:00:00Z, before the B2030 block can exist.
+   Every copy is used. If any copy fails (i), (ii) or (iii), no day it holds is scored. A day is scored
+   only if every copy that holds it gives the same header pulse with a valid first-pulse proof. A pulse
+   that is in no copy is ignored, even if an archive later shows one dated before 2030. Everything that
+   decides which days are scored is therefore public and fixed by 2029-12-31T21:00:00Z, before Bitcoin
+   nodes can accept any block that could be B2030 (about 22:00 UTC at the earliest) and three hours
+   before drand publishes D2030.
    The days scored are the UTC days up to and including 2029-12-31 with a counting header: NIST Beacon 2.0
    from its first pulse (23 Jul 2018), CURBy-Q from its first pulse (index 0, round 0, 2023-10-26).
    Before 2030 there are at most 4,180 NIST days; 2,717 of the first 3,055 had a header (to 2 Dec 2026),
@@ -125,11 +130,13 @@ ENTANGLEMENT TIME CAPSULE - DATABASE RECEIVER CONVENTION v3 (2030 KEYED REPLY)
 
 7. Copies, scoring and publication
    Copies of both archives are made, listed, timestamped and saved as section 5 requires at least every
-   three months from the publication of this file, and every day from 24 to 31 December 2029. The last
-   copy is made on 31 December 2029 after 00:05 UTC, submitted that morning to several OpenTimestamps
-   calendars, and listed and saved, with its completed proof, as section 5 (i) requires before
-   21:00 UTC. The drand round and the B2030 block header are saved and
-   timestamped in 2030.
+   three months from the publication of this file, and every day from 24 to 31 December 2029. Each copy is
+   submitted to at least two public OpenTimestamps calendars not run by this project, and is added to
+   INDEX.txt only in the same commit as its completed proof. CERTS.txt lists each NIST certificate used,
+   with the address NIST served it from or the NIST notice that names it, and a saved copy of that
+   notice. The last copy is made on 31 December 2029 after 00:05 UTC, submitted that morning, and listed
+   and saved, with its completed proof, as section 5 requires before 21:00 UTC; this timing is rehearsed
+   in December 2027. The drand round and the B2030 block header are saved and timestamped in 2030.
    KEY is computed as soon as both values are public, and every scored day is scored once. A provisional
    result may be published once B2030 has at least 1,000 confirmations; the result is final on
    2030-07-01T00:00:00Z, when the values of section 2 are fixed. It is published whatever it is, with the
@@ -148,5 +155,5 @@ ENTANGLEMENT TIME CAPSULE - DATABASE RECEIVER CONVENTION v3 (2030 KEYED REPLY)
    each hashed from its UTF-8 text and written in lower case; LETTER as in section 3. Targets are shown
    as 4 hexadecimal digits (16 bits, most significant first).
    case               KEY begins          NIST 2018-07-23  NIST 2029-12-31  CURBy-Q 2025-08-22
-   both values        47a43d6eb2c05e70... 7145             c81c             93be
-   D2030 = none       403f2309045e48a0... 4073             f5c2             e32c
+   both values        47a43d6eb2c05e70... 0182             1c42             2759
+   D2030 = none       403f2309045e48a0... 3631             cda5             0bad
