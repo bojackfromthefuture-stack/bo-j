@@ -1,51 +1,42 @@
 ENTANGLEMENT TIME CAPSULE - DATABASE RECEIVER CONVENTION v3 (2030 KEYED REPLY)
 
 1. Purpose
-   A reply rule whose targets nobody can know before 1 January 2030. A sender that matches them in
-   records made before that date shows that it knew something from after it. This is the rule set out in
-   letter/LETTER.md ("How to reply"); this file states it in full. CONVENTION_v1.txt and CONVENTION_v2.txt
-   stay in force beside it. If this file and the letter ever seem to differ, this file governs.
+   A reply rule whose targets nobody can know or choose before the Bitcoin block B2030 of section 2 is
+   mined, around the start of 1 January 2030. A sender that matches them in records fixed before that
+   block shows that it knew the key. This is the rule set out in letter/LETTER.md ("How to reply"); this
+   file states it in full. CONVENTION_v1.txt and CONVENTION_v2.txt stay in force beside it. If this file
+   and the letter ever seem to differ, this file governs.
 
 2. The key
-   N2030  The outputValue of the NIST Randomness Beacon 2.0 pulse returned for the time
-          2030-01-01T00:00:00.000Z (GET /beacon/2.0/pulse/time/1893456000000): the pulse at that moment
-          or the next one. Written as 128 uppercase hexadecimal characters.
    D2030  The randomness of drand round 66884212 on the quicknet chain, chain hash
           52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971 (genesis 1692803367, period
           3 s, so round 66884212 is scheduled for 2030-01-01T00:00:00Z). Written as 64 lowercase
-          hexadecimal characters.
+          hexadecimal characters. It counts as publicly available if the round's BLS signature verifies
+          against the quicknet public key and the randomness equals SHA-256 of the signature.
    B2030  The hash of the lowest-height block in Bitcoin's main chain whose median time is at or after
           1893456000 (2030-01-01T00:00:00Z). A block's median time here is the median of the 11 header
           timestamps of that block and the 10 blocks before it; consensus makes it never decrease along
-          the chain, so this block is well defined. The main chain is the valid chain with the most
-          cumulative proof of work, as accepted by Bitcoin Core nodes, as it stands on
-          2030-07-01T00:00:00Z. The hash is the double SHA-256 of the 80-byte block header, written as
-          64 lowercase hexadecimal characters in the byte order Bitcoin Core and block explorers display.
-   A value counts as publicly available if anyone can obtain it and check it:
-     N2030: the pulse's signature verifies against the certificate NIST names for it (certificateId) or
-            documents as the correct one for it, whether or not that certificate has since expired, and
-            its outputValue equals SHA-512 of the signed fields followed by the signature, as NIST
-            specifies for Beacon 2.0.
-     D2030: the round's BLS signature verifies against the quicknet public key, and randomness equals
-            SHA-256 of the signature.
-     B2030: the block is in the main chain as defined above.
-   KEY = SHA-512( UTF-8( "ENTANGLEMENT-TIME-CAPSULE/v3-key|NIST=" + N2030 + "|drand=" + D2030
-                         + "|bitcoin=" + B2030 ) ),
+          the chain, so this block is well defined. The main chain is the chain followed by the latest
+          Bitcoin Core release published before 2030-07-01T00:00:00Z, run with default settings, as it
+          stands on 2030-07-01T00:00:00Z. The hash is the double SHA-256 of the 80-byte block header,
+          written as 64 lowercase hexadecimal characters in the byte order Bitcoin Core and block
+          explorers display (section 9 gives the genesis block as an example).
+   KEY = SHA-512( UTF-8( "ENTANGLEMENT-TIME-CAPSULE/v3-key|drand=" + D2030 + "|bitcoin=" + B2030 ) ),
    written as 128 lowercase hexadecimal characters.
-   If N2030 or D2030 is not publicly available by 2030-07-01T00:00:00Z, the four characters "none" stand
-   in its place, and the report says so. If B2030 is not, this convention lapses and no score is made
-   under it.
-   Who can know KEY early: nobody can know it before the B2030 block is mined. That happens around the
-   start of 2030: with a median time at or after midnight, the block is normally mined about an hour
-   after it, and Bitcoin nodes reject timestamps more than two hours ahead of their clocks. Every
-   counting copy (section 5) is committed in an earlier block, so it was fixed before anyone could know
-   KEY. The one exception would be a party that mined, in secret and for years, a chain with more proof
-   of work than the public one, which needs most of the world's Bitcoin mining power; to fake a reply it
-   would also have to control an archive. Neither NIST nor drand, alone or together, can know KEY in
-   advance.
+   If D2030 is not publicly available by 2030-07-01T00:00:00Z, the four characters "none" stand in its
+   place, and the report says so. If B2030 is not, this convention lapses and no score is made under it.
+   Who can know or choose KEY: nobody, before the B2030 block is mined. That is normally about an hour
+   after midnight UTC on 1 January 2030, and at the earliest about two hours before it, because Bitcoin
+   nodes hold back blocks timestamped more than two hours ahead of their clocks. drand's value cannot be
+   biased (its threshold BLS signature is unique); a threshold of drand's nodes could compute it early,
+   but not B2030, and drand can only publish it or withhold it, which at most doubles p. The miner of
+   the B2030 block could discard blocks to choose among a few keys, each at the cost of a whole block,
+   which is negligible. The one remaining route would be a party that mined, in secret and for years, a
+   chain with more proof of work than the public one, which needs most of the world's Bitcoin mining
+   power. In every case the scored records are fixed earlier, by section 5.
 
 3. The letter
-   LETTER = bc667410e84c5a0cd26c8545acc45d66e14cab223a208d3881558cac361b8730
+   LETTER = e6a1cff636a7ccd9dab13d7de6718de6af7a71d34a8aa7d97f9a0aa0d9950a61
    This is the SHA-256 of the exact bytes of letter/MANIFEST.txt, which lists the SHA-256 of
    letter/LETTER.md, letter/LICENSE.txt and the three drawings letter/drawing-1.jpg, drawing-2.jpg and
    drawing-3.jpg. It is used as 64 lowercase hexadecimal characters.
@@ -53,33 +44,57 @@ ENTANGLEMENT TIME CAPSULE - DATABASE RECEIVER CONVENTION v3 (2030 KEYED REPLY)
 4. Header and target
    SOURCE is "NIST-beacon-2.0" or "CURBy-Q". No other archive counts under this convention. The header
    of UTC day D is defined exactly as CONVENTION_v2.txt sections 2 and 3 define it (16 bits, most
-   significant bit first), applied to the pulses in the counting copies of section 5. SALT3 =
+   significant bit first), taken from the counting copies of section 5. SALT3 =
    "ENTANGLEMENT-TIME-CAPSULE/v3". The target of SOURCE on day D is the first 16 bits of
      SHA-512( UTF-8( SALT3 + "|" + KEY + "|" + LETTER + "|" + SOURCE + "|" + D ) ),
    most significant bit first, with D written YYYY-MM-DD and KEY and LETTER in lower case.
 
 5. Copies and the days scored
-   A copy is a file holding, for each day it covers, that day's header pulse exactly as the archive
-   served it, with its signature (for CURBy-Q: every "randomness" pulse of that day). A copy counts only
-   if its SHA-256 is committed in a Bitcoin block of lower height than the B2030 block, shown by a
-   published proof (for example an OpenTimestamps proof). Such a block was mined before KEY could exist.
-   Only headers taken from counting copies are scored. A pulse that is in no counting copy is ignored,
-   even if the archive later shows one dated before 2030. Where counting copies differ about a day, the
-   copy committed in the lowest block that holds a header pulse for that day is used.
-   The days scored are the UTC days up to and including 2029-12-31 that have a header in a counting copy:
-   NIST Beacon 2.0 from its first pulse (23 Jul 2018), CURBy-Q from its first round. Days on or after
-   2030-01-01 are not scored. Before 2030 there are at most 4,180 NIST days; 2,717 of the first 3,055 had
-   a header (to 2 Dec 2026), so about 3,840 can be expected if NIST has no further outages. CURBy-Q had
-   281 days with a header when last downloaded (30 Nov 2026), its last round on 22 Aug 2025.
+   A copy counts only if all of these hold:
+   (i)   it is a file of this project: its full content, not only its hash, was published in this
+         repository and saved to Software Heritage before 2030-01-01T00:00:00Z;
+   (ii)  its SHA-256 is committed in a block of Bitcoin's main chain, as defined in section 2, of lower
+         height than the B2030 block, shown by a published proof (for example an OpenTimestamps proof);
+   (iii) every pulse in it verifies:
+         NIST: its signature verifies against the certificate NIST names for it (certificateId) or
+               documents as the correct one for it, whether or not that certificate has since expired,
+               and its outputValue equals SHA-512 of the signed fields followed by the signature, as NIST
+               specifies for Beacon 2.0;
+         CURBy-Q: it belongs to the chain named in CURBY_NOTE_v1.txt and passes the checks of CURBy's own
+               verification client for the Twine format (twine/1.0.x).
+   The header pulse of a day is the one the copy holds, and it counts only if the copy proves that it
+   is the day's first pulse:
+     NIST: the copy also holds the pulse whose outputValue equals the header pulse's "previous" value,
+           dated before day D, or the header pulse is pulse 1 of its chain;
+     CURBy-Q: the copy holds every pulse of the chain from the last pulse before day D to the header
+           pulse, with consecutive chain indices (data.content.index), or the chain's first pulse is
+           dated on day D and the copy holds every pulse from it to the header pulse, with consecutive
+           chain indices.
+   If counting copies hold different header pulses for the same day, that day is not scored. A pulse that
+   is in no counting copy is ignored, even if an archive later shows one dated before 2030.
+   The days scored are the UTC days up to and including 2029-12-31 with a counting header: NIST Beacon
+   2.0 from its first pulse (23 Jul 2018), CURBy-Q from its first round. Before 2030 there are at most
+   4,180 NIST days; 2,717 of the first 3,055 had a header (to 2 Dec 2026), so about 3,840 can be expected
+   if NIST has no further outages. CURBy-Q had 281 days with a header when last downloaded
+   (30 Nov 2026), its last round on 22 Aug 2025.
 
 6. Statistic, thresholds and checks
    K = the number of scored headers equal to their targets in all 16 bits, over all N scored headers of
    both sources together. Under ordinary quantum mechanics K ~ Binomial(N, 2^-16); p = P(K' >= K), exact
    and one-sided. The thresholds apply to this pooled p only:
      p <= 1.35e-3 (3 sigma): evidence.   p <= 2.87e-7 (5 sigma): a candidate, never a detection.
-   For 3,467 <= N <= 8,579 these are K >= 3 (evidence) and K >= 5 (candidate). At N = 4,461 the chance
-   of K >= 3 is 5.0e-5 and of K >= 5 is 1.1e-8. K and p for each source alone, and the secondary bit
-   count M and z of CONVENTION_v2.txt section 4, are reported but are descriptive only.
+   The smallest K that reaches each threshold, by N:
+     N               evidence   candidate
+     1               K >= 1     impossible
+     2 - 50          K >= 1     K >= 2
+     51 - 88         K >= 1     K >= 3
+     89 - 788        K >= 2     K >= 3
+     789 - 3,393     K >= 2     K >= 4
+     3,394 - 3,466   K >= 2     K >= 5
+     3,467 - 8,579   K >= 3     K >= 5
+   At N = 4,461 the chance of K >= 3 is 5.0e-5 and of K >= 5 is 1.1e-8. K and p for each source alone,
+   and the secondary bit count M and z of CONVENTION_v2.txt section 4, are reported but are descriptive
+   only.
    Controls: the same headers are scored against at least 200 control salts drawn fresh from a
    cryptographic random source at analysis time, in place of SALT3, and the share of controls scoring
    at least as high is reported.
@@ -87,27 +102,32 @@ ENTANGLEMENT TIME CAPSULE - DATABASE RECEIVER CONVENTION v3 (2030 KEYED REPLY)
    blinded rerun do not apply: every day scored is before 2030, and KEY is public once scoring starts.
    Instead, evidence or a candidate is checked by (a) an independent rescore from the counting copies and
    their proofs by at least one group not involved in this project; (b) checking every matching header's
-   signature and timestamp proof; (c) reporting the per-source counts; and (d) review by independent
-   groups before it is called anything more than evidence or a candidate.
+   signature, first-pulse proof and timestamp proof; (c) reporting the per-source counts; and (d) review
+   by independent groups before it is called anything more than evidence or a candidate.
 
 7. Copies, scoring and publication
-   Copies of both archives are made and committed to Bitcoin at least every three months from the
-   publication of this file until the end of 2029, and a final copy is made on 31 December 2029 after
-   00:05 UTC and submitted for timestamping that day. The 2030 NIST pulse, its certificate, the drand
-   round and the B2030 block header are saved and timestamped too. Once KEY can be computed, on or after
-   2030-01-01, it is computed and every scored day is scored once, and the result is published whatever
-   it is, with the counts, the copies, the proofs and the code.
+   Copies of both archives are made, published in this repository, saved to Software Heritage and
+   committed to Bitcoin at least every three months from the publication of this file, and every day from
+   24 to 31 December 2029. The last copy is made on 31 December 2029 after 00:05 UTC and submitted that
+   morning to several OpenTimestamps calendars. The drand round and the B2030 block header are saved and
+   timestamped in 2030.
+   KEY is computed as soon as both values are public, and every scored day is scored once. A provisional
+   result may be published once B2030 has at least 1,000 confirmations; the result is final on
+   2030-07-01T00:00:00Z, when the values of section 2 are fixed. It is published whatever it is, with the
+   counts, the copies, the proofs and the code.
 
 8. Expected result
    Ordinary physics predicts K close to N 2^-16, about 0.07, and a null result. A null result cannot
    distinguish "nature does not post-select" from "no sender chose to send".
 
-9. Worked example (made-up values, to check an implementation)
-   N2030 = SHA-512("made-up NIST 2030") in upper case, D2030 = SHA-256("made-up drand 2030") and
-   B2030 = SHA-256("made-up bitcoin 2030") in lower case, each hashed from its UTF-8 text; LETTER as in
-   section 3. Targets are shown as 4 hexadecimal digits (16 bits, most significant first).
+9. Worked examples (to check an implementation)
+   Bitcoin's genesis block header, 80 bytes in hexadecimal,
+     0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a29ab5f49ffff001d1dac2b7c
+   has B2030-style hash
+     000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f
+   Made-up key values: D2030 = SHA-256("made-up drand 2030") and B2030 = SHA-256("made-up bitcoin 2030"),
+   each hashed from its UTF-8 text and written in lower case; LETTER as in section 3. Targets are shown
+   as 4 hexadecimal digits (16 bits, most significant first).
    case               KEY begins          NIST 2018-07-23  NIST 2029-12-31  CURBy-Q 2025-08-22
-   all three values   7468ca2143870fc9... 7380             6ec4             3e79
-   N2030 = none       e491880b814fa106... d6f7             cdab             b849
-   D2030 = none       cdcf4cdf496808f9... a68d             1a54             00b6
-   both = none        17fd6b3a88b1b905... 2dcb             0a86             d8d6
+   both values        47a43d6eb2c05e70... 2382             f150             5b3b
+   D2030 = none       403f2309045e48a0... b126             c7c1             cb42

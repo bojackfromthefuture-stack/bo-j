@@ -1,5 +1,5 @@
-"""Checks for the letter to the sender and CONVENTION_v3.txt: fingerprints, the worked example, the key
-moment and the threshold arithmetic. Standard library only."""
+"""Checks for the letter to the sender and CONVENTION_v3.txt: fingerprints, the worked examples, the
+threshold table, the key moment and the drawings' bytes. Standard library only."""
 import datetime as dt
 import hashlib
 import math
@@ -22,8 +22,8 @@ def text(path):
 
 
 # ---- reference implementation of CONVENTION_v3 sections 2 and 4 ----
-def v3_key(n2030, d2030, b2030):
-    s = "ENTANGLEMENT-TIME-CAPSULE/v3-key|NIST=" + n2030 + "|drand=" + d2030 + "|bitcoin=" + b2030
+def v3_key(d2030, b2030):
+    s = "ENTANGLEMENT-TIME-CAPSULE/v3-key|drand=" + d2030 + "|bitcoin=" + b2030
     return hashlib.sha512(s.encode("utf-8")).hexdigest()
 
 
@@ -32,27 +32,31 @@ def v3_target(key, letter, source, day):
     return int.from_bytes(hashlib.sha512(s.encode("utf-8")).digest()[:2], "big")
 
 
-EXAMPLE_N = hashlib.sha512("made-up NIST 2030".encode("utf-8")).hexdigest().upper()
+def bitcoin_block_hash(header_hex):
+    """Double SHA-256 of the 80-byte header, in display (byte-reversed) order."""
+    header = bytes.fromhex(header_hex)
+    assert len(header) == 80
+    return hashlib.sha256(hashlib.sha256(header).digest()).digest()[::-1].hex()
+
+
+GENESIS_HEADER = ("01000000" + "00" * 32
+                  + "3ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a"
+                  + "29ab5f49" + "ffff001d" + "1dac2b7c")
+GENESIS_HASH = "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
+
 EXAMPLE_D = hashlib.sha256("made-up drand 2030".encode("utf-8")).hexdigest()
 EXAMPLE_B = hashlib.sha256("made-up bitcoin 2030".encode("utf-8")).hexdigest()
-CASES = [("all three values", EXAMPLE_N, EXAMPLE_D),
-         ("N2030 = none", "none", EXAMPLE_D),
-         ("D2030 = none", EXAMPLE_N, "none"),
-         ("both = none", "none", "none")]
+CASES = [("both values", EXAMPLE_D), ("D2030 = none", "none")]
 COLUMNS = [("NIST-beacon-2.0", "2018-07-23"), ("NIST-beacon-2.0", "2029-12-31"), ("CURBy-Q", "2025-08-22")]
 
 
 def vector_lines(letter):
     lines = ["   case               KEY begins          NIST 2018-07-23  NIST 2029-12-31  CURBy-Q 2025-08-22"]
-    for name, n, d in CASES:
-        key = v3_key(n, d, EXAMPLE_B)
+    for name, d in CASES:
+        key = v3_key(d, EXAMPLE_B)
         t = [f"{v3_target(key, letter, src, day):04x}" for src, day in COLUMNS]
         lines.append(f"   {name:<18} {key[:16]}... {t[0]:<16} {t[1]:<16} {t[2]}")
     return lines
-
-
-def letter_value():
-    return sha256(LETTER_DIR / "MANIFEST.txt")
 
 
 # ---- binomial ----
@@ -62,10 +66,36 @@ def sf(k, n):
 
 
 def smallest_k(n, threshold):
-    k = 0
-    while sf(k, n) > threshold:
-        k += 1
-    return k
+    """Smallest K with P(K' >= K) <= threshold, or None if no K <= n reaches it."""
+    for k in range(n + 1):
+        if sf(k, n) <= threshold:
+            return k
+    return None
+
+
+def threshold_rows(n_max=8579):
+    rows, start, prev = [], 1, None
+    for n in range(1, n_max + 1):
+        cur = (smallest_k(n, 1.35e-3), smallest_k(n, 2.87e-7))
+        if prev is not None and cur != prev:
+            rows.append((start, n - 1) + prev)
+            start = n
+        prev = cur
+    rows.append((start, n_max) + prev)
+    return rows
+
+
+def threshold_lines():
+    lines = ["     N               evidence   candidate"]
+    for a, b, e, c in threshold_rows():
+        rng = f"{a:,}" if a == b else f"{a:,} - {b:,}"
+        cand = "impossible" if c is None else f"K >= {c}"
+        lines.append(f"     {rng:<15} K >= {e:<5} {cand}")
+    return lines
+
+
+def letter_value():
+    return sha256(LETTER_DIR / "MANIFEST.txt")
 
 
 def jpeg_markers(data):
@@ -75,9 +105,12 @@ def jpeg_markers(data):
         assert data[i] == 0xFF
         m = data[i + 1]
         out.append(m)
+        length = int.from_bytes(data[i + 2:i + 4], "big")
         if m == 0xDA:
+            scan = i + 2 + length
+            assert data.index(b"\xff\xd9", scan) == len(data) - 2, "data after the end of the image"
             return out
-        i += 2 + int.from_bytes(data[i + 2:i + 4], "big")
+        i += 2 + length
 
 
 # ---- tests ----
@@ -103,20 +136,34 @@ def test_v3_fingerprint_in_readme():
 
 
 def test_worked_example_in_v3():
-    v3 = text(HERE / "CONVENTION_v3.txt")
+    v3 = text(HERE / "CONVENTION_v3.txt").splitlines()
     for line in vector_lines(letter_value()):
-        assert line in v3.splitlines(), line
+        assert line in v3, line
+
+
+def test_genesis_example_in_v3():
+    assert bitcoin_block_hash(GENESIS_HEADER) == GENESIS_HASH
+    v3 = text(HERE / "CONVENTION_v3.txt")
+    assert GENESIS_HEADER in v3 and GENESIS_HASH in v3
+
+
+def test_threshold_table_in_v3():
+    v3 = text(HERE / "CONVENTION_v3.txt").splitlines()
+    for line in threshold_lines():
+        assert line in v3, line
 
 
 def test_letter_and_v3_agree_on_the_key_strings():
     letter = text(LETTER_DIR / "LETTER.md")
     v3 = text(HERE / "CONVENTION_v3.txt")
-    for s in ["ENTANGLEMENT-TIME-CAPSULE/v3-key|NIST=", "|drand=", "|bitcoin=", "ENTANGLEMENT-TIME-CAPSULE/v3|",
-              CHAIN_HASH, "66884212", "1893456000000", "CONVENTION_v3.txt"]:
+    for s in ["ENTANGLEMENT-TIME-CAPSULE/v3-key|drand=", "|bitcoin=", "ENTANGLEMENT-TIME-CAPSULE/v3|",
+              CHAIN_HASH, "66884212", "CONVENTION_v3.txt"]:
         assert s in letter, s
-    for s in ["ENTANGLEMENT-TIME-CAPSULE/v3-key|NIST=", '"|drand="', '"|bitcoin="', CHAIN_HASH, "66884212",
-              "1893456000000", "1893456000", "1692803367"]:
+    for s in ['"ENTANGLEMENT-TIME-CAPSULE/v3-key|drand="', '"|bitcoin="', CHAIN_HASH, "66884212",
+              "1893456000", "1692803367"]:
         assert s in v3, s
+    for s in [letter, v3]:
+        assert "NIST=" not in s and "N2030" not in s
 
 
 def test_text_files_are_lf_utf8():
@@ -128,7 +175,7 @@ def test_text_files_are_lf_utf8():
 
 
 def test_drawings_carry_no_metadata_segments():
-    allowed = {0xE0, 0xE2, 0xDB, 0xC0, 0xC2, 0xC4, 0xDD, 0xDA}  # JFIF, ICC, tables, frame, scan
+    allowed = {0xE0, 0xE2, 0xDB, 0xC0, 0xC4, 0xDD, 0xDA}  # JFIF, ICC, tables, baseline frame, scan
     for name in FILES[2:]:
         markers = jpeg_markers((LETTER_DIR / name).read_bytes())
         assert set(markers) <= allowed, (name, [hex(m) for m in markers])
@@ -143,7 +190,7 @@ def test_rule_fingerprints_quoted_in_the_letter():
 
 def test_key_moment():
     t = dt.datetime(2030, 1, 1, tzinfo=dt.timezone.utc).timestamp()
-    assert int(t * 1000) == 1893456000000 and int(t) == 1893456000
+    assert int(t) == 1893456000
     genesis, period = 1692803367, 3
     assert (int(t) - genesis) % period == 0
     assert (int(t) - genesis) // period + 1 == 66884212
@@ -160,3 +207,7 @@ def test_day_counts_and_thresholds():
     curby_restart_max = (dt.date(2029, 12, 31) - dt.date(2026, 12, 13)).days + 1
     assert nist + 281 + curby_restart_max < 8579
     assert f"{sf(3, 4461):.1e}" == "5.0e-05" and f"{sf(5, 4461):.1e}" == "1.1e-08"
+    # "With fewer days the thresholds stay the same or fall"
+    rows = threshold_rows()
+    for (_, _, e1, c1), (_, _, e2, c2) in zip(rows, rows[1:]):
+        assert e1 <= e2 and (c1 is None or c1 <= c2)
