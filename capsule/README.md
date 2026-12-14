@@ -94,8 +94,8 @@ in this project's own copies of the archives count: published here, saved to Sof
 before that block, each proving it holds the day's first pulse. So matches in them would show knowledge of a key that
 did not yet exist. The rule is set out for the sender in [letter/LETTER.md](letter/LETTER.md), with three drawings by
 fehl0m (CC BY 4.0, [letter/LICENSE.txt](letter/LICENSE.txt)). `letter/MANIFEST.txt` lists the SHA-256 of each file;
-its own SHA-256, `LETTER = e6a1cff636a7ccd9dab13d7de6718de6af7a71d34a8aa7d97f9a0aa0d9950a61`, enters every target. CONVENTION_v3.txt's SHA-256 is
-`dfdb0bff16e98d5c09bc400c0c18cd9178d0fbd4f2f0f9d8a61e0d00ca13c7fe`. Nothing is scored under v3 before 2030. `python -m pytest -q test_letter.py` checks
+its own SHA-256, `LETTER = 2bd14ad97ab699758bcb2b7fbec48dbd2e82e614f683e0cfa59379d2584c9630`, enters every target. CONVENTION_v3.txt's SHA-256 is
+`9d2b6227d30f312d5c3d43e39e5e8dd36c2ff7a7d7711e97b06e6c2aecf81be4`. Nothing is scored under v3 before 2030. `python -m pytest -q test_letter.py` checks
 the fingerprints, the worked examples and threshold table in v3, the key moment and the drawings' bytes; `sha256sum -c
 MANIFEST.txt` in `letter/` checks the files.
 

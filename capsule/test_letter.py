@@ -73,7 +73,7 @@ def smallest_k(n, threshold):
     return None
 
 
-def threshold_rows(n_max=8579):
+def threshold_rows(n_max=13873):
     rows, start, prev = [], 1, None
     for n in range(1, n_max + 1):
         cur = (smallest_k(n, 1.35e-3), smallest_k(n, 2.87e-7))
@@ -91,6 +91,8 @@ def threshold_lines():
         rng = f"{a:,}" if a == b else f"{a:,} - {b:,}"
         cand = "impossible" if c is None else f"K >= {c}"
         lines.append(f"     {rng:<15} K >= {e:<5} {cand}")
+    lines.append("   N above 8,579 cannot occur before 2030: the archives hold at most 5,576 days even if CURBy-Q")
+    lines.append("   restarted on 13 Dec 2026 and published every day.")
     return lines
 
 
@@ -205,9 +207,16 @@ def test_day_counts_and_thresholds():
         ok = (smallest_k(n, 1.35e-3), smallest_k(n, 2.87e-7)) == (3, 5)
         assert ok == (3467 <= n <= 8579), n
     curby_restart_max = (dt.date(2029, 12, 31) - dt.date(2026, 12, 13)).days + 1
-    assert nist + 281 + curby_restart_max < 8579
+    assert nist + 281 + curby_restart_max == 5576 < 8579
+    assert threshold_rows()[-1] == (8580, 13873, 3, 6)
+    assert smallest_k(13874, 1.35e-3) == 4
     assert f"{sf(3, 4461):.1e}" == "5.0e-05" and f"{sf(5, 4461):.1e}" == "1.1e-08"
     # "With fewer days the thresholds stay the same or fall"
     rows = threshold_rows()
     for (_, _, e1, c1), (_, _, e2, c2) in zip(rows, rows[1:]):
         assert e1 <= e2 and (c1 is None or c1 <= c2)
+
+
+def test_curby_fetch_starts_at_round_0():
+    assert 'ap.add_argument("--first", type=int, default=0)' in text(HERE / "fetch_curby.py")
+    assert "CURBy-Q from its first pulse (index 0, round 0, 2023-10-26)" in text(HERE / "CONVENTION_v3.txt")

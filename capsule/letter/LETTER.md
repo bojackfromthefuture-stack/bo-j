@@ -54,7 +54,7 @@ By chance, a day matches 1 time in 65,536. Only days whose header is in our copi
 
 ## What we commit to
 
-1. **Keep the record honest.** Before 1 January 2030, we will save copies of both archives with Bitcoin timestamps. Only records in those copies are scored, so records published later cannot count, and no one can later claim the pre-2030 data were changed. This letter and the rules will never be edited; any correction will be a new, dated document.
+1. **Keep the record honest.** Before the last hours of 2029, we will publish, save to Software Heritage and timestamp in Bitcoin a fixed list of copies of both archives, each with proof of every day's first pulse. Only records in those copies are scored, so records published later cannot count, and no one can later claim the pre-2030 data were changed. This letter and the rules will never be edited; any correction will be a new, dated document.
 2. **Look once the key exists.** As soon as the key can be computed, in early 2030, we will compute it, score every day in our copies of both archives once, and publish the result, whatever it is. It becomes final on 1 July 2030, when the key's values are fixed.
 3. **Publish everything.** The counts, the data and the code will be public, so anyone can check the result without trusting us.
 4. **Never overclaim.** A result below the thresholds will be reported as no reply. A result at or above them will be reported as what it is, evidence or a candidate, and we will invite independent groups to check it before calling it anything more.
