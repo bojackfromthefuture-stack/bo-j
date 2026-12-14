@@ -1,0 +1,38 @@
+# Bitcoin timestamps (OpenTimestamps)
+
+Each `.ots` file is an [OpenTimestamps](https://opentimestamps.org) proof that the file named below existed with
+exactly this SHA-256. A completed proof ties that fingerprint to a Bitcoin block, so the file can be shown to be no
+younger than that block. Only the fingerprints were sent to the calendars, never the files.
+
+| Proof | File | SHA-256 of the file |
+|---|---|---|
+| `CONVENTION_v1.txt.ots` | `capsule/CONVENTION_v1.txt` | `ebdf5676ec8fa1608fd134751bccb7b1b6f61fd5c23267c75f9ffb5a4ef2374d` |
+| `CONVENTION_v2.txt.ots` | `capsule/CONVENTION_v2.txt` | `7dd05fe9172756a8402210229c3d06163b03667046eaeded0135da5fb78b6a5c` |
+| `CONVENTION_v3.txt.ots` | `capsule/CONVENTION_v3.txt` | `edce98e886b1cff73eb38466cd9ba5bf5be1c503ba15f511ee0de636ffda4c66` |
+| `SCHEDULE_v2.txt.ots` | `capsule/SCHEDULE_v2.txt` | `766dc6c2517cf49cd0ea24ba69a1b199d5e87673901d047a56660f8705eae6c1` |
+| `CURBY_NOTE_v1.txt.ots` | `capsule/CURBY_NOTE_v1.txt` | `5984a5a9df0b8a42628d159863fe385467c54c67bd72bfad882d82f9a025bef7` |
+| `CURBY_NOTE_v1_A.txt.ots` | `capsule/CURBY_NOTE_v1_A.txt` | `7fd48bff207ef9edd17f41a5adf019b43240fd31cf996d305485bfc8d0c3df6e` |
+| `CURBY_NOTE_v1_B.txt.ots` | `capsule/CURBY_NOTE_v1_B.txt` | `fea197748fd2c1ca69d0c62f59fa7f74994f3732350a460b08d6f6cd4655e6df` |
+| `letter_MANIFEST.txt.ots` | `capsule/letter/MANIFEST.txt` (whose SHA-256 is `LETTER`) | `367918c233d67de3951bb4861a9e0a0e888cab486b46b1fab6e17699e1b199cf` |
+
+The letter's `MANIFEST.txt` lists the SHA-256 of the letter, its licence and the three drawings, so its proof covers
+all of them.
+
+**Status.** Submitted on 14 December 2026 (about 13:28 UTC) to the calendars alice.btc.calendar.opentimestamps.org and
+finney.calendar.eternitywall.com. These proofs are still pending; they will be replaced by the completed proofs, which
+name the Bitcoin block, once the calendars have committed them.
+
+**To verify** with `pip install opentimestamps-client`, from the `capsule` folder (checking the Bitcoin attestation
+needs access to Bitcoin block headers, for example a local Bitcoin node; opentimestamps.org also verifies a file and its
+proof in the browser):
+
+```sh
+ots verify -f CONVENTION_v3.txt timestamps/CONVENTION_v3.txt.ots
+ots verify -f letter/MANIFEST.txt timestamps/letter_MANIFEST.txt.ots
+```
+
+`ots info timestamps/<proof>.ots` shows the file fingerprint a proof commits to without needing the network;
+`test_timestamps.py` checks all eight against the files.
+
+These proofs date the rules. They are separate from the copies of the archives that CONVENTION_v3.txt section 5
+requires, which are listed in `copies/INDEX.txt` once made.
