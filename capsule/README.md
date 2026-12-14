@@ -87,13 +87,16 @@ python header_inbox.py score nist_daily.jsonl curbyq.jsonl    # curbyq.jsonl is 
 ### Convention v3 and the letter to the sender
 
 v1 and v2 can show that someone steered the data, but not when the sender lived: their targets are already public.
-[CONVENTION_v3.txt](CONVENTION_v3.txt) keys the daily target to two values first published at about 00:00 UTC on
-1 January 2030 (the NIST pulse for that moment and drand quicknet round 66884212), so matches in pre-2030 headers would
-show knowledge from after that date. It is set out for the sender in [letter/LETTER.md](letter/LETTER.md), with three
-drawings by fehl0m (CC BY 4.0, [letter/LICENSE.txt](letter/LICENSE.txt)). `letter/MANIFEST.txt` lists the SHA-256 of
-each file; its own SHA-256, `LETTER = fc721d14a2537c9935e7a8757bb984224f44821122cd143d46d02681d1a6909c`, enters every
-target. Nothing is scored under v3 before 2030. `python -m pytest -q test_letter.py` rechecks every fingerprint and
-number the letter and v3 state; `sha256sum -c MANIFEST.txt` in `letter/` checks the files.
+[CONVENTION_v3.txt](CONVENTION_v3.txt) keys the daily target to three values that first exist around the start of
+1 January 2030: the NIST pulse for that moment, drand quicknet round 66884212, and the first Bitcoin block whose median
+time is at or after it. Nobody can know the Bitcoin block in advance, so matches in pre-2030 headers would show knowledge
+from after that date. Only headers in copies of the archives committed to Bitcoin before that block count, so pulses
+published late cannot. The rule is set out for the sender in [letter/LETTER.md](letter/LETTER.md), with three drawings
+by fehl0m (CC BY 4.0, [letter/LICENSE.txt](letter/LICENSE.txt)). `letter/MANIFEST.txt` lists the SHA-256 of each
+file; its own SHA-256, `LETTER = bc667410e84c5a0cd26c8545acc45d66e14cab223a208d3881558cac361b8730`, enters every target. CONVENTION_v3.txt's SHA-256 is
+`bc327d0d4a53b8f3b7a1a2d03980677644336276735b1d239a66388f2ce4a9fa`. Nothing is scored under v3 before 2030. `python -m pytest -q test_letter.py` checks
+the fingerprints, the worked example in v3 section 9, the key moment and the threshold arithmetic; `sha256sum -c
+MANIFEST.txt` in `letter/` checks the files.
 
 ### Forward batches (from 3 Dec 2026)
 

@@ -85,3 +85,9 @@ python -m pytest
 ```
 No required dependencies beyond the Python 3.10+ standard library; `gmpy2` is optional. The capsule's tests need
 numpy and scipy (and qiskit for the hardware runner's tests); without them they are skipped.
+
+## License
+
+The code is under the [MIT license](LICENSE). The letter to the sender and its three drawings in
+[capsule/letter/](capsule/letter/) are licensed separately under CC BY 4.0, as
+[capsule/letter/LICENSE.txt](capsule/letter/LICENSE.txt) states.

@@ -1,0 +1,8 @@
+{
+  "title": "Entanglement time capsule (bojackfromthefuture-stack/bo-j)",
+  "upload_type": "software",
+  "access_right": "open",
+  "license": "mit",
+  "creators": [{"name": "fehl0m"}],
+  "description": "A receiver for messages from the future, built from public archives of quantum randomness (NIST Randomness Beacon 2.0, CURBy-Q), with pre-registered conventions, results and a letter to the sender. The code is under the MIT license (LICENSE). The letter to the sender and its three drawings in capsule/letter/ are licensed separately under CC BY 4.0, as capsule/letter/LICENSE.txt states."
+}
