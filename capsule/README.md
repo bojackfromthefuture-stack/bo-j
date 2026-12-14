@@ -84,6 +84,22 @@ python fetch_daily_nist.py --last 2026-12-02                  # one pulse per UT
 python header_inbox.py score nist_daily.jsonl curbyq.jsonl    # curbyq.jsonl is run 2's file
 ```
 
+### Convention v3 and the letter to the sender
+
+v1 and v2 can show that someone steered the data, but not when the sender lived: their targets are already public.
+[CONVENTION_v3.txt](CONVENTION_v3.txt) keys the daily target to two values that first become public around the start
+of 2030: the first Bitcoin block whose median time is at or after 1 January 2030, as the chain stood at 23:00 UTC that
+day, and drand quicknet round 66913012, published an hour later. Nobody can know the key before drand's value appears, and
+since that value cannot be biased and comes after the block is fixed, no miner can aim at a key. Only headers
+in this project's own copies of the archives count: listed in `copies/INDEX.txt` and saved to Software Heritage with
+completed Bitcoin timestamps by 21:00 UTC on 31 December 2029, each proving it holds the day's first pulse. So matches in them would show knowledge of a key that
+did not yet exist. The rule is set out for the sender in [letter/LETTER.md](letter/LETTER.md), with three drawings by
+fehl0m (CC BY 4.0, [letter/LICENSE.txt](letter/LICENSE.txt)). `letter/MANIFEST.txt` lists the SHA-256 of each file;
+its own SHA-256, `LETTER = 367918c233d67de3951bb4861a9e0a0e888cab486b46b1fab6e17699e1b199cf`, enters every target. CONVENTION_v3.txt's SHA-256 is
+`edce98e886b1cff73eb38466cd9ba5bf5be1c503ba15f511ee0de636ffda4c66`. Nothing is scored under v3 before 2030. `python -m pytest -q test_letter.py` checks
+the fingerprints, the worked examples and threshold table in v3, the key moment and the drawings' bytes; `sha256sum -c
+MANIFEST.txt` in `letter/` checks the files.
+
 ### Forward batches (from 3 Dec 2026)
 
 [SCHEDULE_v2.txt](SCHEDULE_v2.txt) (SHA-256 `766dc6c2517cf49cd0ea24ba69a1b199d5e87673901d047a56660f8705eae6c1`) fixes how later days are scored under v2, so that any

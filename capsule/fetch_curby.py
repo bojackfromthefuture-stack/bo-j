@@ -2,7 +2,7 @@
 Download CURBy-Q (Bell-test) randomness rounds to a JSON-lines file for database_inbox.py.
 How the convention applies to CURBy is fixed in CURBY_NOTE_v1.txt.
 
-  python fetch_curby.py                       # every round, 1 to the latest (about 28,300)
+  python fetch_curby.py                       # every round, 0 to the latest (about 28,300)
   python fetch_curby.py --first 1 --last 500  # a range of round numbers
 
 Safe to stop (Ctrl-C) and rerun: rounds already saved are skipped. Then test with:
@@ -79,7 +79,7 @@ def parse_round(n, pulses):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--first", type=int, default=1)
+    ap.add_argument("--first", type=int, default=0)
     ap.add_argument("--last", type=int)
     ap.add_argument("--out", default="curbyq.jsonl")
     ap.add_argument("--workers", type=int, default=4, help="parallel requests (be polite)")

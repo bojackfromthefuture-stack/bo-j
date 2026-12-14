@@ -1,0 +1,24 @@
+ENTANGLEMENT TIME CAPSULE - DATED NOTE ON SOURCE "CURBy-Q": ROUND 0 (14 December 2026)
+
+This note records a fact found in review. It changes no convention, and no reported result.
+
+1. What was found
+   The CURBy-Q chain begins with round 0, not round 1. Round 0 has a "request" pulse (chain index 0,
+   2023-10-26T17:42:26.386Z, the chain's first pulse), a "precommit" pulse (index 1) and a "randomness"
+   pulse (index 2, 2023-10-26T17:46:09.693Z). fetch_curby.py started at round 1, so the CURBy-Q data used
+   by v1's CURBy batch and by v2's run 4 did not include round 0.
+
+2. Effect on CONVENTION_v2.txt (run 4)
+   Under v2 section 2, the CURBy-Q header of 2023-10-26 is the earliest randomness pulse of that day,
+   which is round 0's (index 2), not round 1's (index 5, 17:50:40.304Z) that run 4 used. The v2 target
+   for that day is the first 16 bits of SHA-512("ENTANGLEMENT-TIME-CAPSULE/v2|CURBy-Q|2023-10-26"),
+   0x6248. Neither round 0's header (0xad85) nor round 1's (0x3cce) equals it, so run 4's K (0) and its
+   281 CURBy-Q days are unchanged; only which pulse is that day's header changes.
+
+3. Effect on CONVENTION_v1.txt
+   v1 scores every randomness pulse. Round 0 adds one pulse (512 bits) that the CURBy batch did not
+   score. The reported result stands for the pulses it analysed; round 0 belongs to a later batch.
+
+4. Change
+   fetch_curby.py now starts at round 0 by default. CONVENTION_v3.txt counts CURBy-Q from its first
+   pulse (index 0, round 0, 2023-10-26).
