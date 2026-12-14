@@ -46,7 +46,7 @@ GENESIS_HASH = "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f
 
 EXAMPLE_D = hashlib.sha256("made-up drand 2030".encode("utf-8")).hexdigest()
 EXAMPLE_B = hashlib.sha256("made-up bitcoin 2030".encode("utf-8")).hexdigest()
-CASES = [("both values", EXAMPLE_D), ("D2030 = none", "none")]
+CASES = [("both values", EXAMPLE_D)]
 COLUMNS = [("NIST-beacon-2.0", "2018-07-23"), ("NIST-beacon-2.0", "2029-12-31"), ("CURBy-Q", "2025-08-22")]
 
 
@@ -159,13 +159,13 @@ def test_letter_and_v3_agree_on_the_key_strings():
     letter = text(LETTER_DIR / "LETTER.md")
     v3 = text(HERE / "CONVENTION_v3.txt")
     for s in ["ENTANGLEMENT-TIME-CAPSULE/v3-key|drand=", "|bitcoin=", "ENTANGLEMENT-TIME-CAPSULE/v3|",
-              CHAIN_HASH, "66884212", "CONVENTION_v3.txt"]:
+              CHAIN_HASH, "66913012", "2 January 2030", "CONVENTION_v3.txt"]:
         assert s in letter, s
-    for s in ['"ENTANGLEMENT-TIME-CAPSULE/v3-key|drand="', '"|bitcoin="', CHAIN_HASH, "66884212",
-              "1893456000", "1692803367"]:
+    for s in ['"ENTANGLEMENT-TIME-CAPSULE/v3-key|drand="', '"|bitcoin="', CHAIN_HASH, "66913012",
+              "1893456000", "1893542400", "1692803367"]:
         assert s in v3, s
     for s in [letter, v3]:
-        assert "NIST=" not in s and "N2030" not in s
+        assert "NIST=" not in s and "N2030" not in s and "66884212" not in s
 
 
 def test_text_files_are_lf_utf8():
@@ -190,12 +190,15 @@ def test_rule_fingerprints_quoted_in_the_letter():
         assert re.search(r"`([0-9a-f]{64})`", row).group(1) == sha256(HERE / name)
 
 
-def test_key_moment():
-    t = dt.datetime(2030, 1, 1, tzinfo=dt.timezone.utc).timestamp()
-    assert int(t) == 1893456000
+def test_key_moments():
+    b_time = int(dt.datetime(2030, 1, 1, tzinfo=dt.timezone.utc).timestamp())
+    d_time = int(dt.datetime(2030, 1, 2, tzinfo=dt.timezone.utc).timestamp())
+    assert (b_time, d_time) == (1893456000, 1893542400)
     genesis, period = 1692803367, 3
-    assert (int(t) - genesis) % period == 0
-    assert (int(t) - genesis) // period + 1 == 66884212
+    assert (d_time - genesis) % period == 0
+    assert (d_time - genesis) // period + 1 == 66913012
+    # a few hundred keys (36 h of blocks) keep a false candidate below 1e-5
+    assert 216 * sf(3, 4461) < 0.011 and 300 * sf(5, 4461) < 3.5e-6
 
 
 def test_day_counts_and_thresholds():
