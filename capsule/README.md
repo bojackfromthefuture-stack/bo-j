@@ -95,8 +95,8 @@ in this project's own copies of the archives count: listed in `copies/INDEX.txt`
 completed Bitcoin timestamps by 21:00 UTC on 31 December 2029, each proving it holds the day's first pulse. So matches in them would show knowledge of a key that
 did not yet exist. The rule is set out for the sender in [letter/LETTER.md](letter/LETTER.md), with three drawings by
 fehl0m (CC BY 4.0, [letter/LICENSE.txt](letter/LICENSE.txt)). `letter/MANIFEST.txt` lists the SHA-256 of each file;
-its own SHA-256, `LETTER = c5c8573239985c4eb9819932d0c7390419af0604f63d00d698979a5ed264f28e`, enters every target. CONVENTION_v3.txt's SHA-256 is
-`c1963f32177c1d7d9f70437d0d7298c691ad01cc2f8863178c364a7446075970`. Nothing is scored under v3 before 2030. `python -m pytest -q test_letter.py` checks
+its own SHA-256, `LETTER = 367918c233d67de3951bb4861a9e0a0e888cab486b46b1fab6e17699e1b199cf`, enters every target. CONVENTION_v3.txt's SHA-256 is
+`edce98e886b1cff73eb38466cd9ba5bf5be1c503ba15f511ee0de636ffda4c66`. Nothing is scored under v3 before 2030. `python -m pytest -q test_letter.py` checks
 the fingerprints, the worked examples and threshold table in v3, the key moment and the drawings' bytes; `sha256sum -c
 MANIFEST.txt` in `letter/` checks the files.
 

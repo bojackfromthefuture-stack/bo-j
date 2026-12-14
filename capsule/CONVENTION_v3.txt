@@ -18,20 +18,22 @@ ENTANGLEMENT TIME CAPSULE - DATABASE RECEIVER CONVENTION v3 (2030 KEYED REPLY)
           settings. A block's median time here is the median of the 11 header timestamps of that block
           and the 10 blocks before it; consensus makes it never decrease along the chain, so this block
           is well defined. A chain that became the most-work chain only after C does not count, whatever
-          its work. This is judged from records made at C: the best block that this project's node and at
-          least two public block explorers report between 2030-01-01T22:30:00Z and C, each saved by an
-          independent web archive in that half hour. If those records do not agree on B2030, this
-          convention lapses. The hash is the double SHA-256 of the 80-byte block header, written as 64
-          lowercase hexadecimal characters in the byte order Bitcoin Core and block explorers display
-          (section 9 gives the genesis block as an example).
+          its work. This is judged from records made at C: every best block that this project's node and
+          the public block explorers named in capsule/copies/C_RECORDS.txt in the snapshot of section 5
+          (at least two) report between 2030-01-01T22:30:00Z and C, as saved by an independent web
+          archive in that half hour. Each record's B2030 is the block meeting the definition above in the
+          chain ending at its reported best block. If any named source has no such record, or the records
+          do not all give the same B2030, this convention lapses. The hash is the double SHA-256 of the
+          80-byte block header, written as 64 lowercase hexadecimal characters in the byte order Bitcoin
+          Core and block explorers display (section 9 gives the genesis block as an example).
    D2030  The randomness of drand round 66913012 on the quicknet chain, chain hash
           52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971 (genesis 1692803367, period
           3 s, so round 66913012 is scheduled for T). Written as 64 lowercase hexadecimal characters. It
           counts as publicly available if the round's BLS signature verifies against the quicknet public
-          key and the randomness equals SHA-256 of the signature. If the snapshot of section 5 holds a
-          dated note naming the round of another drand chain scheduled for T, that round is D2030
-          instead, whether or not quicknet stops; if it holds more than one such note, this convention
-          lapses.
+          key and the randomness equals SHA-256 of the signature. If the snapshot of section 5 holds the
+          file capsule/copies/DRAND_SUCCESSOR.txt, the drand round that file names, which must be
+          scheduled for T, is D2030 instead, whether or not quicknet stops; no other file can change
+          D2030.
    KEY = SHA-512( UTF-8( "ENTANGLEMENT-TIME-CAPSULE/v3-key|drand=" + D2030 + "|bitcoin=" + B2030 ) ),
    written as 128 lowercase hexadecimal characters.
    If no block meets B2030's definition at C, or D2030 is not publicly available by
@@ -47,15 +49,15 @@ ENTANGLEMENT TIME CAPSULE - DATABASE RECEIVER CONVENTION v3 (2030 KEYED REPLY)
    choose among a few keys, each at the cost of a block. Only most of the world's mining power together
    with a threshold of drand's nodes, who could compute D2030 early, could try many keys, by mining
    alternative B2030 blocks. Every candidate B2030 must come after the last copy's proof block, which
-   section 5 places after 2029-12-31T00:00:00Z, in a chain with more work than the public one at C, so
-   they would have at most about two days, a few hundred blocks (up to about four times as many cheap
-   ones if a difficulty retarget falls in that window): at most about 1,200 keys, which multiplies p by
-   at most that, to about 6e-2 for a false "evidence" and 1.4e-5 for a false candidate at N = 4,461.
+   section 5 places after 2029-12-30T00:00:00Z, in a chain with more work than the public one at C, so
+   they would have at most about three days, a few hundred blocks (up to about four times as many cheap
+   ones if a difficulty retarget falls in that window): at most about 1,800 keys, which multiplies p by
+   at most that, to about 9e-2 for a false "evidence" and 2.1e-5 for a false candidate at N = 4,461.
    Short of that conspiracy, the scored records are fixed, by section 5, before anyone can know or choose
    KEY.
 
 3. The letter
-   LETTER = c5c8573239985c4eb9819932d0c7390419af0604f63d00d698979a5ed264f28e
+   LETTER = 367918c233d67de3951bb4861a9e0a0e888cab486b46b1fab6e17699e1b199cf
    This is the SHA-256 of the exact bytes of letter/MANIFEST.txt, which lists the SHA-256 of
    letter/LETTER.md, letter/LICENSE.txt and the three drawings letter/drawing-1.jpg, drawing-2.jpg and
    drawing-3.jpg. It is used as 64 lowercase hexadecimal characters.
@@ -106,7 +108,7 @@ ENTANGLEMENT TIME CAPSULE - DATABASE RECEIVER CONVENTION v3 (2030 KEYED REPLY)
    decides which days are scored is therefore public and fixed by 2029-12-31T21:00:00Z, before Bitcoin
    nodes can accept any block that could be B2030 (about 22:00 UTC at the earliest) and 27 hours before
    drand publishes D2030. If no copy's completed proof is in a block whose median time is after
-   2029-12-31T00:00:00Z, this convention lapses.
+   2029-12-30T00:00:00Z, this convention lapses.
    The days scored are the UTC days up to and including 2029-12-31 with a counting header: NIST Beacon 2.0
    from its first pulse (23 Jul 2018), CURBy-Q from its first pulse (index 0, round 0, 2023-10-26).
    Before 2030 there are at most 4,180 NIST days; 2,717 of the first 3,055 had a header (to 2 Dec 2026),
@@ -154,10 +156,11 @@ ENTANGLEMENT TIME CAPSULE - DATABASE RECEIVER CONVENTION v3 (2030 KEYED REPLY)
    with the address NIST served it from or the NIST notice that names it, and a saved copy of that
    notice. The last copy is made on 31 December 2029 after 00:05 UTC, submitted that morning, and listed
    and saved, with its completed proof, as section 5 requires before 21:00 UTC; this timing is rehearsed
-   in December 2027. Between 22:30 and 23:00 UTC on 1 January 2030 the records of section 2 are made: the
-   best block reported by this project's node and by at least two public block explorers, each saved by
-   an independent web archive. The B2030 block header and the drand round are saved and timestamped in
-   2030.
+   in December 2027. C_RECORDS.txt, naming this project's node and at least two public block explorers,
+   is listed and saved in the same way before that time. Between 22:30 and 23:00 UTC on 1 January 2030
+   the records of section 2 are made: the best block reported by this project's node and by at least two
+   public block explorers, each saved by an independent web archive. The block headers from B2030 to each
+   recorded best block, and the drand round, are saved and timestamped in 2030.
    KEY is computed as soon as both values are public, from T on, and every scored day is scored once.
    The result is published whatever it is, with the counts, the copies, the proofs and the code.
 
@@ -174,4 +177,4 @@ ENTANGLEMENT TIME CAPSULE - DATABASE RECEIVER CONVENTION v3 (2030 KEYED REPLY)
    each hashed from its UTF-8 text and written in lower case; LETTER as in section 3. Targets are shown
    as 4 hexadecimal digits (16 bits, most significant first).
    case               KEY begins          NIST 2018-07-23  NIST 2029-12-31  CURBy-Q 2025-08-22
-   both values        47a43d6eb2c05e70... 7964             afc2             3353
+   both values        47a43d6eb2c05e70... 1805             cb94             3b45
