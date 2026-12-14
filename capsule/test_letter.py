@@ -159,10 +159,10 @@ def test_letter_and_v3_agree_on_the_key_strings():
     letter = text(LETTER_DIR / "LETTER.md")
     v3 = text(HERE / "CONVENTION_v3.txt")
     for s in ["ENTANGLEMENT-TIME-CAPSULE/v3-key|drand=", "|bitcoin=", "ENTANGLEMENT-TIME-CAPSULE/v3|",
-              CHAIN_HASH, "66913012", "2 January 2030", "CONVENTION_v3.txt"]:
+              CHAIN_HASH, "66913012", "2 January 2030", "23:00 UTC on 1 January 2030", "CONVENTION_v3.txt"]:
         assert s in letter, s
     for s in ['"ENTANGLEMENT-TIME-CAPSULE/v3-key|drand="', '"|bitcoin="', CHAIN_HASH, "66913012",
-              "1893456000", "1893542400", "1692803367"]:
+              "1893456000", "1893542400", "1893538800", "1692803367", "2029-12-31T00:00:00Z"]:
         assert s in v3, s
     for s in [letter, v3]:
         assert "NIST=" not in s and "N2030" not in s and "66884212" not in s
@@ -197,8 +197,12 @@ def test_key_moments():
     genesis, period = 1692803367, 3
     assert (d_time - genesis) % period == 0
     assert (d_time - genesis) // period + 1 == 66913012
-    # a few hundred keys (36 h of blocks) keep a false candidate below 1e-5
-    assert 216 * sf(3, 4461) < 0.011 and 300 * sf(5, 4461) < 3.5e-6
+    c_time = int(dt.datetime(2030, 1, 1, 23, tzinfo=dt.timezone.utc).timestamp())
+    assert c_time == 1893538800 == d_time - 3600
+    # v3 s2: at most about 1,200 keys (about two days of blocks, x4 for one retarget)
+    assert (47 * 6) * 4 <= 1200
+    assert round(1 - (1 - sf(3, 4461)) ** 1200, 2) == 0.06
+    assert f"{1 - (1 - sf(5, 4461)) ** 1200:.1e}" == "1.4e-05"
 
 
 def test_day_counts_and_thresholds():
