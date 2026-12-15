@@ -18,9 +18,13 @@ younger than that block. Only the fingerprints were sent to the calendars, never
 The letter's `MANIFEST.txt` lists the SHA-256 of the letter, its licence and the three drawings, so its proof covers
 all of them.
 
-**Status.** Submitted on 14 December 2026 (about 13:28 UTC) to the calendars alice.btc.calendar.opentimestamps.org and
-finney.calendar.eternitywall.com. These proofs are still pending; they will be replaced by the completed proofs, which
-name the Bitcoin block, once the calendars have committed them.
+**Status: complete.** Submitted on 14 December 2026 (about 13:28 UTC) and upgraded on 15 December 2026. Every
+proof is committed in Bitcoin block **980149** (hash
+`000000000000000000009485c08ac05a175854c4603521587d3c22de0d4f539b`, merkle root
+`b1f7f279c11212f9a52d90679225d51c66038617c272bc27ba522aa9a419324b`, mined 2026-12-14 14:54:56 UTC), through the
+calendar finney.calendar.eternitywall.com. So each file existed, with exactly the SHA-256 above, before that block.
+The proofs also keep a pending entry for alice.btc.calendar.opentimestamps.org, which did not answer in time during the
+upgrade; a later `ots upgrade` may add a second Bitcoin attestation, which changes nothing above.
 
 **To verify** with `pip install opentimestamps-client`, from the `capsule` folder (checking the Bitcoin attestation
 needs access to Bitcoin block headers, for example a local Bitcoin node; opentimestamps.org also verifies a file and its

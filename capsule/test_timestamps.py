@@ -32,3 +32,14 @@ def test_readme_lists_the_same_fingerprints():
     readme = (HERE / "timestamps" / "README.md").read_text(encoding="utf-8")
     for target in PROOFS.values():
         assert hashlib.sha256((HERE / target).read_bytes()).hexdigest() in readme, target
+
+
+def test_every_proof_is_anchored_in_block_980149():
+    # the attestation tag of BitcoinBlockHeaderAttestation, followed by its payload (varint length, varint height)
+    tag = bytes.fromhex("0588960d73d71901")
+    height = bytes([0xb5, 0xe9, 0x3b])          # 980149 as an unsigned LEB128 varint
+    for proof in PROOFS:
+        data = (HERE / "timestamps" / proof).read_bytes()
+        i = data.find(tag)
+        assert i > 0, proof
+        assert data[i + 8] == len(height) and data[i + 9:i + 12] == height, proof
