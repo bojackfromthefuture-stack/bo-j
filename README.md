@@ -86,6 +86,16 @@ python -m pytest
 No required dependencies beyond the Python 3.10+ standard library; `gmpy2` is optional. The capsule's tests need
 numpy and scipy (and qiskit for the hardware runner's tests); without them they are skipped.
 
+## Permanent copies
+
+* **Zenodo:** release `v3-letter`, DOI [10.5281/zenodo.25185627](https://doi.org/10.5281/zenodo.25185627); every
+  version, always the latest: [10.5281/zenodo.25185626](https://doi.org/10.5281/zenodo.25185626).
+* **Software Heritage:** [archived origin](https://archive.softwareheritage.org/browse/origin/?origin_url=https://github.com/bojackfromthefuture-stack/bo-j),
+  saved on 13 December 2026 (branch `letter-v3` at `413a9d5`, the audited pull request) and on 14 December 2026
+  (the default branch and the tag `v3-letter` at `ee5548d`, the merge).
+* **Bitcoin timestamps:** OpenTimestamps proofs of the three conventions, the schedule, the CURBy-Q notes and the
+  letter's manifest are in [capsule/timestamps/](capsule/timestamps/).
+
 ## License
 
 The code is under the [MIT license](LICENSE). The letter to the sender and its three drawings in
