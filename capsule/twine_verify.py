@@ -13,6 +13,7 @@ import base64
 import hashlib
 import json
 import math
+import re
 import struct
 import sys
 
@@ -64,6 +65,31 @@ def multihash_sha3_512(data):
 
 def cid_v1_dag_cbor(data):
     return CID(varint(1) + varint(DAG_CBOR) + multihash_sha3_512(data))
+
+
+# ---- strict JSON: no duplicate keys, no NaN/Infinity ----
+def _no_dups(pairs):
+    d = {}
+    for k, v in pairs:
+        if k in d:
+            raise Invalid(f"duplicate JSON key {k!r}")
+        d[k] = v
+    return d
+
+
+def _no_const(c):
+    raise Invalid(f"non-JSON constant {c}")
+
+
+def loads(text):
+    try:
+        return json.loads(text, object_pairs_hook=_no_dups, parse_constant=_no_const)
+    except ValueError as e:
+        raise Invalid(f"not JSON: {e}") from None
+
+
+def load(f):
+    return loads(f.read())
 
 
 # ---- DAG-JSON -> values ----
@@ -127,8 +153,21 @@ def dag_cbor(v):
 SHA256_PREFIX = bytes.fromhex("3031300d060960864801650304020105000420")
 
 
+B64URL = re.compile(r"[A-Za-z0-9_-]*", re.ASCII)
+
+
 def b64url(s):
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def b64url_strict(s):
+    """JWS spelling only (RFC 7515): base64url, no padding, no other characters."""
+    if not isinstance(s, str) or not B64URL.fullmatch(s) or len(s) % 4 == 1:
+        raise Invalid("JWS part is not unpadded base64url")
+    out = b64url(s)
+    if base64.urlsafe_b64encode(out).decode().rstrip("=") != s:
+        raise Invalid("JWS part is not canonical base64url")
+    return out
 
 
 def rs256_verify(jwk, signing_input, sig):
@@ -139,7 +178,10 @@ def rs256_verify(jwk, signing_input, sig):
     k = (n.bit_length() + 7) // 8
     if len(sig) != k:
         return False
-    em = pow(int.from_bytes(sig, "big"), e, n).to_bytes(k, "big")
+    s = int.from_bytes(sig, "big")
+    if s >= n:                                  # RFC 8017 section 5.2.2; twine-core rejects it too
+        return False
+    em = pow(s, e, n).to_bytes(k, "big")
     t = SHA256_PREFIX + hashlib.sha256(signing_input).digest()
     expected = b"\x00\x01" + b"\xff" * (k - len(t) - 3) + b"\x00" + t
     return em == expected
@@ -148,7 +190,18 @@ def rs256_verify(jwk, signing_input, sig):
 # ---- objects ----
 def check_object(obj, key=None):
     """Verify one Twine object (as served, DAG-JSON) and return (cid, content). key: the chain record's JWK;
-    None means the object is a chain record and is checked against its own key."""
+    None means the object is a chain record and is checked against its own key. Anything malformed is Invalid."""
+    try:
+        return _check_object(obj, key)
+    except Invalid:
+        raise
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError, RecursionError) as e:
+        raise Invalid(f"malformed Twine object: {e!r}") from None
+
+
+def _check_object(obj, key):
+    if not isinstance(obj, dict) or not isinstance(obj.get("data"), dict):
+        raise Invalid("not a Twine object {cid, data: {content, signature}}")
     if set(obj) != {"cid", "data"} or set(obj["data"]) != {"content", "signature"}:
         raise Invalid("not a Twine object {cid, data: {content, signature}}")
     stated = from_dag_json(obj["cid"])
@@ -162,12 +215,12 @@ def check_object(obj, key=None):
     parts = obj["data"]["signature"].split(".")
     if len(parts) != 3:
         raise Invalid("signature is not a compact JWS")
-    header = json.loads(b64url(parts[0]))
+    header = loads(b64url_strict(parts[0]))
     if header.get("alg") != "RS256":
         raise Invalid(f"unexpected JWS alg {header.get('alg')!r}")
-    if b64url(parts[1]) != multihash_sha3_512(dag_cbor(content)):
+    if b64url_strict(parts[1]) != multihash_sha3_512(dag_cbor(content)):
         raise Invalid(f"JWS payload is not the multihash of the content, for {stated}")
-    if not rs256_verify(jwk, (parts[0] + "." + parts[1]).encode("ascii"), b64url(parts[2])):
+    if not rs256_verify(jwk, (parts[0] + "." + parts[1]).encode("ascii"), b64url_strict(parts[2])):
         raise Invalid(f"bad signature on {stated}")
     return stated, content
 
@@ -181,7 +234,7 @@ def check_chain_record(obj, expected_cid=None):
 
 def check_pulse(obj, chain_cid, key):
     cid, content = check_object(obj, key)
-    if content.get("chain") != chain_cid:
+    if not isinstance(content, dict) or content.get("chain") != chain_cid:
         raise Invalid(f"pulse {cid} is not on chain {chain_cid}")
     return cid, content
 
@@ -191,12 +244,12 @@ def main(argv):
         print(__doc__)
         return 2
     with open(argv[1], encoding="utf-8") as f:
-        chain_cid, key = check_chain_record(json.load(f))
+        chain_cid, key = check_chain_record(load(f))
     print(f"chain record OK: {chain_cid}")
     n = 0
     for path in argv[2:]:
         with open(path, encoding="utf-8") as f:
-            data = json.load(f)
+            data = load(f)
         for obj in data if isinstance(data, list) else [data]:
             cid, content = check_pulse(obj, chain_cid, key)
             n += 1

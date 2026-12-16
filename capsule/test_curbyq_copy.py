@@ -8,7 +8,11 @@ import http.server
 import json
 import pathlib
 import random
+import signal
+import subprocess
+import sys
 import threading
+import time
 
 import pytest
 
@@ -18,12 +22,12 @@ import twine_verify as tv
 HERE = pathlib.Path(__file__).resolve().parent
 DATA = HERE / "testdata" / "curbyq"
 SAMPLE_SHA256 = {  # the six files as fetched from api.entwine.me on 2026-12-15
-    "chain.json": "d6d9c957",
-    "pulse0.json": "4f8035cb",
-    "pulse5.json": "11ac0f43",
-    "round0.json": "098618a2",
-    "round1.json": "d8a23b24",
-    "round_latest.json": "b70ec1f7",
+    "chain.json": "d6d9c957a446240be9184ce4e6af8c7b916f0ab289896693cada2b583af984ce",
+    "pulse0.json": "4f8035cb66640937af7ecd565976b038f6b948de6f72946bfa34f2cb6723b237",
+    "pulse5.json": "11ac0f43038caac8bc8283c5ea2319a7baef6521aefa5ad138177e2bd4fad093",
+    "round0.json": "098618a2e5b9f283236e52c744d942df9943e3d59ebe5d79d92b1de0b787cae0",
+    "round1.json": "d8a23b24b2ebc8bb725180cda725953ef12d1ac08b9997d239f2d73f8dfc0207",
+    "round_latest.json": "b70ec1f7c6db0bcf09308340d14052f40ad1ce119803281d6c8f8563dd088d58",
 }
 
 
@@ -38,8 +42,8 @@ def chain():
 
 # ---- real pulses ----
 def test_samples_unchanged():
-    for name, prefix in SAMPLE_SHA256.items():
-        assert hashlib.sha256((DATA / name).read_bytes()).hexdigest().startswith(prefix), name
+    for name, digest in SAMPLE_SHA256.items():
+        assert hashlib.sha256((DATA / name).read_bytes()).hexdigest() == digest, name
 
 
 def test_chain_record_is_curbyq(chain):
@@ -387,54 +391,230 @@ def test_build_refuses_broken_chain(three_days):
 
 
 # ---- fetch, against a local stand-in for the API ----
+class StandIn:
+    """A local stand-in for api.entwine.me serving a FakeChain. `hook(path)` may return (status, body, headers)
+    to override an answer; every request is logged with its time."""
+
+    def __init__(self, chain, hook=None, delay=0.0):
+        self.chain, self.hook, self.delay, self.hits = chain, hook, delay, []
+        rounds = {}
+        for p in chain.pulses:
+            rounds.setdefault(p["data"]["content"]["payload"]["round"], []).append(p)
+        self.rounds = rounds
+        stand_in = self
+
+        class API(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                stand_in.hits.append((time.monotonic(), self.path))
+                if stand_in.delay:
+                    time.sleep(stand_in.delay)
+                status, body, headers = stand_in.answer(self.path)
+                data = body if isinstance(body, bytes) else json.dumps(body).encode()
+                self.send_response(status)
+                for k, v in headers.items():
+                    self.send_header(k, v)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), API)
+        self.srv.daemon_threads = True
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.srv.server_address[1]}"
+
+    def answer(self, path):
+        if self.hook:
+            got = self.hook(path)
+            if got is not None:
+                return got
+        c, parts = self.chain, path.strip("/").split("/")
+        if parts[:2] == ["curbyq", "round"]:
+            n = max(self.rounds) if parts[2] == "latest" else int(parts[2])
+            if n in self.rounds:
+                return 200, self.rounds[n], {}
+        elif parts[:2] == ["chains", c.cid] and len(parts) == 2:
+            return 200, c.record, {}
+        elif parts[:2] == ["chains", c.cid] and parts[2] == "pulses" and int(parts[3]) < len(c.pulses):
+            return 200, c.pulses[int(parts[3])], {}
+        return 404, b"not found", {}
+
+    def paths(self):
+        return [p for _, p in self.hits]
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+@pytest.fixture
+def fast_retries(monkeypatch):
+    monkeypatch.setattr(cc, "RETRY_DELAY", 0.001)
+
+
+def fetch(api, raw, *extra):
+    cc.main(["fetch", "--raw", str(raw), "--base-url", api.url, "--chain", api.chain.cid, "--workers", "2", *extra])
+
+
 def test_fetch_resumes_and_fills_gaps(three_days, tmp_path):
     c = three_days
-    rounds = {r: [p for p in c.pulses if p["data"]["content"]["payload"]["round"] == r] for r in range(5)}
-    rounds[3] = rounds[3][:2]                                   # a round that omits a pulse: filled one by one
-    hits = []
-
-    class API(http.server.BaseHTTPRequestHandler):
-        def log_message(self, *a):
-            pass
-
-        def do_GET(self):
-            hits.append(self.path)
-            parts = self.path.strip("/").split("/")
-            body = None
-            if parts[:2] == ["curbyq", "round"]:
-                body = rounds[4] if parts[2] == "latest" else rounds.get(int(parts[2]))
-            elif parts[:2] == ["chains", c.cid] and len(parts) == 2:
-                body = c.record
-            elif parts[:2] == ["chains", c.cid] and parts[2] == "pulses":
-                body = c.pulses[int(parts[3])]
-            if body is None:
-                self.send_response(404)
-                self.end_headers()
-                return
-            data = json.dumps(body).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(data)
-
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), API)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    base = f"http://127.0.0.1:{srv.server_address[1]}"
-    raw = str(tmp_path / "raw")
+    api = StandIn(c)
+    api.rounds[3] = api.rounds[3][:2]                           # a round that omits a pulse: filled one by one
+    raw = tmp_path / "raw"
     try:
-        cc.main(["fetch", "--raw", raw, "--base-url", base, "--chain", c.cid, "--last", "2", "--workers", "2"])
-        with open(tmp_path / "raw" / "rounds.jsonl", "a", encoding="utf-8") as f:
+        fetch(api, raw, "--last", "2")
+        with open(raw / "rounds.jsonl", "a", encoding="utf-8") as f:
             f.write('{"round":3,"body":"[{\\"ci')                  # as if stopped mid-write
-        n_first = len(hits)
-        cc.main(["fetch", "--raw", raw, "--base-url", base, "--chain", c.cid, "--workers", "2"])
+        n_first = len(api.hits)
+        fetch(api, raw)
     finally:
-        srv.shutdown()
-    later = hits[n_first:]
+        api.close()
+    later = api.paths()[n_first:]
     assert not any(h.endswith(("/round/0", "/round/1", "/round/2")) for h in later)     # resumed
     assert f"/chains/{c.cid}/pulses/11" in later                                        # gap filled
     out = str(tmp_path / "runs.json")
-    cc.main(["runs", "--raw", raw, "--out", out, "--chain", c.cid])
+    cc.main(["runs", "--raw", str(raw), "--out", out, "--chain", c.cid])
     assert cc.check_runs_file(out, quiet=True, expected_chain=c.cid) == c.check(c.write(tmp_path))
+
+
+@pytest.mark.parametrize("answer", [(404, b"not found", {}), (200, [], {})])
+def test_fetch_newest_round_lost_once_is_recovered(three_days, tmp_path, fast_retries, answer):
+    """M2: a 404 or [] on the newest round, once, must not shorten the copy."""
+    told = []
+
+    def hook(path):
+        if path == "/curbyq/round/4" and not told:
+            told.append(path)
+            return answer
+    api = StandIn(three_days, hook)
+    raw = tmp_path / "raw"
+    try:
+        fetch(api, raw)
+    finally:
+        api.close()
+    have = {p["data"]["content"]["index"] for p in cc.iter_pulses(str(raw))}
+    assert have == set(range(15))                                # pulses 12-14 fetched one by one
+    out = str(tmp_path / "runs.json")
+    cc.main(["runs", "--raw", str(raw), "--out", out, "--chain", three_days.cid])
+    assert sorted(cc.check_runs_file(out, quiet=True, expected_chain=three_days.cid)) == \
+        ["2024-01-01", "2024-01-02", "2024-01-04"]
+    assert 4 not in cc.saved_rounds(str(raw / "rounds.jsonl"))   # the empty round is asked for again next time
+
+
+def test_fetch_end_of_chain_never_lowered(three_days, tmp_path, fast_retries):
+    raw = tmp_path / "raw"
+    api = StandIn(three_days)
+    try:
+        fetch(api, raw)
+    finally:
+        api.close()
+    shorter = StandIn(three_days, lambda p: (200, api.rounds[2], {}) if p.endswith("/latest") else
+                      (404, b"gone", {}) if p in ("/curbyq/round/4", f"/chains/{three_days.cid}/pulses/14") else None)
+    try:
+        (raw / "pulses.jsonl").unlink(missing_ok=True)
+        lines = (raw / "rounds.jsonl").read_text(encoding="utf-8").splitlines(keepends=True)
+        (raw / "rounds.jsonl").write_text("".join(l for l in lines if '"round":4' not in l), encoding="utf-8")
+        with pytest.raises(SystemExit, match="still missing"):
+            fetch(shorter, raw)                                  # the API now claims round 2 is the latest
+    finally:
+        shorter.close()
+    assert tv.loads((raw / "latest.json").read_text(encoding="utf-8"))["top"] == 14
+
+
+def test_fetch_no_latest_round(three_days, tmp_path, fast_retries):
+    api = StandIn(three_days, lambda p: (200, [], {}) if p.endswith("/latest") else None)
+    try:
+        with pytest.raises(SystemExit, match="no latest round"):
+            fetch(api, tmp_path / "raw")
+    finally:
+        api.close()
+
+
+def test_fetch_bad_body_is_a_failed_round(three_days, tmp_path, fast_retries):
+    """M1: an HTML page served as round 1 fails that round only; a rerun completes."""
+    api = StandIn(three_days, lambda p: (200, b"<html>maintenance</html>", {}) if p == "/curbyq/round/1" else None)
+    raw = tmp_path / "raw"
+    try:
+        with pytest.raises(SystemExit, match="1 rounds could not be fetched"):
+            fetch(api, raw)
+        assert {f"/curbyq/round/{n}" for n in (0, 2, 3, 4)} <= set(api.paths())
+        api.hook = None
+        fetch(api, raw)
+    finally:
+        api.close()
+    assert {p["data"]["content"]["index"] for p in cc.iter_pulses(str(raw))} == set(range(15))
+
+
+def test_fetch_wrong_round_in_answer(three_days, tmp_path, fast_retries):
+    api = StandIn(three_days, lambda p: (200, api.rounds[0], {}) if p == "/curbyq/round/2" else None)
+    try:
+        with pytest.raises(SystemExit, match="could not be fetched"):
+            fetch(api, tmp_path / "raw")
+    finally:
+        api.close()
+    saved = (tmp_path / "raw" / "rounds.jsonl").read_text(encoding="utf-8")
+    assert '"round":2' not in saved
+
+
+def test_fetch_stops_when_the_api_is_down(tmp_path, fast_retries):
+    """M1: after 20 failed rounds in a row nothing more is asked."""
+    c = FakeChain(seed=6)
+    for r in range(100):
+        c.round(r, "2024-01-01T10:00:00Z", "2024-01-01T10:00:01Z", "2024-01-01T10:00:02Z")
+    api = StandIn(c, lambda p: (500, b"down", {}) if "/round/" in p and not p.endswith("/latest") else None)
+    try:
+        with pytest.raises(SystemExit, match="in a row"):
+            fetch(api, tmp_path / "raw")
+        time.sleep(0.3)
+        rounds_asked = {p for p in api.paths() if "/round/" in p and not p.endswith("/latest")}
+    finally:
+        api.close()
+    assert len(rounds_asked) <= cc.MAX_CONSECUTIVE_FAILED + 4     # + the two workers' queue
+
+
+def test_fetch_honours_retry_after(three_days, tmp_path, fast_retries):
+    told = []
+
+    def hook(path):
+        if path == "/curbyq/round/1" and not told:
+            told.append(1)
+            return 429, b"slow down", {"Retry-After": "1"}
+    api = StandIn(three_days, hook)
+    try:
+        fetch(api, tmp_path / "raw")
+    finally:
+        api.close()
+    times = [t for t, p in api.hits if p == "/curbyq/round/1"]
+    assert len(times) == 2 and times[1] - times[0] >= 0.95
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="sends SIGINT")
+def test_fetch_stops_at_ctrl_c(tmp_path):
+    """M1: after Ctrl-C the stand-in stops receiving requests almost at once."""
+    c = FakeChain(seed=7)
+    for r in range(600):
+        c.round(r, "2024-01-01T10:00:00Z", "2024-01-01T10:00:01Z", "2024-01-01T10:00:02Z")
+    api = StandIn(c, delay=0.01)
+    try:
+        proc = subprocess.Popen([sys.executable, str(HERE / "copy_curbyq.py"), "fetch", "--raw", str(tmp_path / "raw"),
+                                 "--base-url", api.url, "--chain", c.cid, "--workers", "4"],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        deadline = time.monotonic() + 30
+        while len(api.hits) < 40 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        proc.send_signal(signal.SIGINT)
+        t_int, n_int = time.monotonic(), len(api.hits)
+        out, _ = proc.communicate(timeout=30)
+        t_end = time.monotonic()
+    finally:
+        api.close()
+    assert proc.returncode != 0 and "Ctrl-C" in out
+    assert len(api.hits) - n_int <= 8                                # at most the queued few
+    assert t_end - t_int < 5
+    saved = cc.saved_rounds(str(tmp_path / "raw" / "rounds.jsonl"))
+    assert 0 < len(saved) < 600
 
 
 def test_compare_with_run2(three_days, tmp_path, capsys):
@@ -459,3 +639,167 @@ def test_compare_with_run2(three_days, tmp_path, capsys):
     assert not cc.compare_run2(str(path), headers, str(run2))
     write(rows[:2])
     assert not cc.compare_run2(str(path), headers, str(run2))
+
+
+# ---- audit of f7d2cf1: L1-L7 ----
+def resign_cid(obj):
+    obj["cid"] = {"/": str(tv.cid_v1_dag_cbor(tv.dag_cbor(tv.from_dag_json(obj["data"]))))}
+    return obj
+
+
+def test_signature_plus_n_refused(chain):
+    """L1: s + n verifies under pow(s, e, n) but is not a valid signature (RFC 8017; twine-core rejects it)."""
+    cid, key = chain
+    n = int.from_bytes(tv.b64url(key["n"]), "big")
+    k = (n.bit_length() + 7) // 8
+    for obj in load("round0.json") + load("round1.json"):
+        h, p, sig = obj["data"]["signature"].split(".")
+        s2 = int.from_bytes(tv.b64url(sig), "big") + n
+        if s2.bit_length() <= 8 * k:
+            break
+    else:
+        pytest.skip("no sample signature leaves room for s + n")
+    bad = copy.deepcopy(obj)
+    bad["data"]["signature"] = ".".join([h, p, b64u(s2.to_bytes(k, "big"))])
+    with pytest.raises(tv.Invalid, match="bad signature"):
+        tv.check_pulse(resign_cid(bad), cid, key)
+
+
+@pytest.mark.parametrize("spell", [lambda s: s + "=", lambda s: s.replace("-", "+").replace("_", "/"),
+                                   lambda s: s[:10] + " " + s[10:], lambda s: s + "A"])
+def test_signature_spelling_variants_refused(chain, spell):
+    obj = copy.deepcopy(load("round1.json")[2])
+    h, p, sig = obj["data"]["signature"].split(".")
+    variant = spell(sig)
+    if variant == sig:
+        pytest.skip("this signature has no character to respell")
+    obj["data"]["signature"] = ".".join([h, p, variant])
+    with pytest.raises(tv.Invalid):
+        tv.check_pulse(resign_cid(obj), *chain)
+
+
+def real_runs_file(tmp_path):
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    (raw / "chain.json").write_text((DATA / "chain.json").read_text(encoding="utf-8"), encoding="utf-8")
+    with open(raw / "rounds.jsonl", "w", encoding="utf-8") as f:
+        for n, name in [(0, "round0.json"), (1, "round1.json")]:
+            f.write(json.dumps({"round": n, "body": (DATA / name).read_text(encoding="utf-8")}) + "\n")
+    out = tmp_path / "runs.json"
+    cc.main(["runs", "--raw", str(raw), "--out", str(out)])
+    return out
+
+
+def test_duplicate_keys_and_nan_refused(tmp_path):
+    """L2: a file that two JSON readers could read differently is refused."""
+    path = real_runs_file(tmp_path)
+    text = path.read_text(encoding="utf-8")
+    assert text.count('{"day":"2023-10-26"') == 1
+    path.write_text(text.replace('{"day":"2023-10-26"', '{"day":"2023-10-27","day":"2023-10-26"'), encoding="utf-8")
+    with pytest.raises(tv.Invalid, match="duplicate JSON key"):
+        cc.check_runs_file(str(path))
+    path.write_text(text.replace('"made_utc":', '"x":NaN,"made_utc":'), encoding="utf-8")
+    with pytest.raises(tv.Invalid, match="non-JSON constant"):
+        cc.check_runs_file(str(path))
+
+
+@pytest.mark.parametrize("pick,match", [
+    (lambda c: c.pulses[7], "not the header's round's"),                        # precommit as request
+    (lambda c: c.pulses[8], "not the header's round's"),                        # the header itself
+    (lambda c: c.pulses[9], "not the header's round's"),                        # next round's request
+])
+def test_wrong_request_refused(three_days, tmp_path, pick, match):
+    with pytest.raises(tv.Invalid, match=match):
+        three_days.check(doc_with(three_days, tmp_path, lambda d: d["days"][1].__setitem__("request",
+                                                                                           pick(three_days))))
+
+
+def test_request_from_another_chain_refused(three_days, tmp_path):
+    other = FakeChain(seed=8)
+    other.round(2, "2024-01-01T23:59:00Z", "2024-01-02T00:00:30Z", "2024-01-02T00:01:00Z")
+    with pytest.raises(tv.Invalid):
+        three_days.check(doc_with(three_days, tmp_path, lambda d: d["days"][1].__setitem__("request",
+                                                                                           other.pulses[0])))
+
+
+def test_reused_round_number(tmp_path):
+    """L3: a chain that reuses a round number is refused by runs, and a hand-made file pairing a header with the
+    other request of that number is refused by verify."""
+    c = FakeChain(seed=9)
+    c.round(0, "2024-01-01T10:00:00Z", "2024-01-01T10:01:00Z", "2024-01-01T10:02:00Z")
+    c.round(0, "2024-01-02T10:00:00Z", "2024-01-02T10:01:00Z", "2024-01-02T10:02:00Z", randomness=b"\x7f" * 63,
+            n_bits=256)
+    with pytest.raises(tv.Invalid, match="two request pulses for round 0"):
+        c.runs()
+    runs = [("2024-01-01", c.pulses[0:3], c.pulses[0]), ("2024-01-02", c.pulses[2:6], c.pulses[0])]
+    with pytest.raises(tv.Invalid, match="names another"):
+        c.check(c.write(tmp_path, runs))
+    runs[1] = ("2024-01-02", c.pulses[2:6], c.pulses[3])                   # its own request: 256 bits, 63 bytes
+    with pytest.raises(tv.Invalid, match="not covered"):
+        c.check(c.write(tmp_path, runs))
+
+
+def test_day_with_pulses_but_no_randomness(tmp_path):
+    c = FakeChain(seed=10)
+    c.round(0, "2024-01-01T10:00:00Z", "2024-01-01T10:01:00Z", "2024-01-01T10:02:00Z")
+    c.add("request", 1, "2024-01-02T10:00:00Z").add("precommit", 1, "2024-01-02T10:01:00Z")   # round 1 stops
+    c.round(2, "2024-01-03T10:00:00Z", "2024-01-03T10:01:00Z", "2024-01-03T10:02:00Z")
+    runs = c.runs()
+    assert [(d, idx((d, ps))) for d, ps, _ in runs] == [("2024-01-01", [0, 1, 2]), ("2024-01-03", [4, 5, 6, 7])]
+    assert sorted(c.check(c.write(tmp_path))) == ["2024-01-01", "2024-01-03"]
+
+
+def test_second_pass_swap_refused(three_days):
+    """L6: a validly signed fork met only in the second pass is refused."""
+    pulses = three_days.by_index()
+    fork = copy.deepcopy(pulses[8]["data"]["content"])
+    fork["payload"]["randomness"] = {"/": {"bytes": base64.b64encode(b"\xff" * 64).decode().rstrip("=")}}
+    fork = three_days.sign(fork)
+    calls = []
+
+    def iterate():
+        calls.append(1)
+        return iter([fork if (len(calls) == 2 and i == 8) else p for i, p in sorted(pulses.items())])
+    with pytest.raises(tv.Invalid, match="changed between the two passes"):
+        cc.build_runs(three_days.record, iterate, expected_chain=three_days.cid)
+
+
+def test_compare_run2_expects_the_round_0_difference(tmp_path, capsys):
+    """L4: run 2 started at round 1 (CURBY_NOTE_v1_B.txt), so 2023-10-26 differs as recorded there, and only so."""
+    path = real_runs_file(tmp_path)
+    headers = cc.check_runs_file(str(path), quiet=True)
+    c = load("round1.json")[2]["data"]["content"]
+    row = {"source": "CURBy-Q", "round": 1, "pulseIndex": 5, "timeStamp": c["payload"]["timestamp"],
+           "outputValue": tv.from_dag_json(c["payload"]["randomness"]).hex()}
+    assert row["outputValue"][:4] == "3cce"
+    run2 = tmp_path / "curbyq.jsonl"
+    run2.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    assert cc.compare_run2(str(path), headers, str(run2))
+    assert "expected (CURBY_NOTE_v1_B.txt)" in capsys.readouterr().out
+    run2.write_text(json.dumps(dict(row, pulseIndex=4)) + "\n", encoding="utf-8")
+    assert not cc.compare_run2(str(path), headers, str(run2))
+
+
+@pytest.mark.parametrize("edit", [
+    lambda d: d["days"][0].__setitem__("pulses", 7),
+    lambda d: d["days"][0]["pulses"].__setitem__(0, 7),
+    lambda d: d["days"][0].__setitem__("request", "x"),
+    lambda d: d.__setitem__("days", {}),
+    lambda d: d["days"].__setitem__(0, []),
+    lambda d: d["days"][0].__setitem__("day", 20240101),
+])
+def test_cli_malformed_says_invalid(three_days, tmp_path, edit):
+    """L5: malformed input ends in "INVALID: ...", not a traceback."""
+    cc.main(["verify", str(three_days.write(tmp_path)), "--chain", three_days.cid])       # the intact file passes
+    path = doc_with(three_days, tmp_path, edit)
+    with pytest.raises(SystemExit) as e:
+        cc.main(["verify", str(path), "--chain", three_days.cid])
+    assert str(e.value.code).startswith("INVALID") and "chain record is" not in str(e.value.code)
+
+
+@pytest.mark.parametrize("ts", ["2024-01-01T00:00:00Z\n", "\uff12\uff10\uff12\uff14-01-01T00:00:00Z",
+                                "2024-01-01T00:00:00.1234567Z", "2024-01-01T00:00:00+00:00",
+                                "2024-02-30T00:00:00Z"])
+def test_timestamp_strict(ts):
+    with pytest.raises(tv.Invalid, match="unexpected timestamp"):
+        cc.when({"data": {"content": {"payload": {"timestamp": ts}}}})

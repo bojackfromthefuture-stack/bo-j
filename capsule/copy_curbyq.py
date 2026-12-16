@@ -8,12 +8,15 @@ CURBy-Q part of the copies that CONVENTION_v3.txt section 5 requires. Standard l
   python copy_curbyq.py verify curbyq_runs.json --compare curbyq.jsonl   # and against run 2's headers
 
 fetch stores each round exactly as the Twine API serves it, plus the chain record and any pulse that no round
-holds. It can be stopped (Ctrl-C) and rerun. The raw folder is the full chain (about 85,000 pulses); keep it,
+holds, up to the end of the chain given by /curbyq/round/latest (latest.json keeps the highest end seen). It can
+be stopped (Ctrl-C) and rerun; it stops by itself after 20 failed rounds in a row, and ends with an error unless
+every pulse up to that end is saved. The raw folder is the full chain (about 85,000 pulses); keep it,
 it is the only copy outside CURBy's own servers. runs checks every pulse's CID and RS256 signature against the
 chain record (twine_verify.py), that indices run 0, 1, 2, ... without a gap, and that each pulse's links[0] is
 the CID of the pulse before. For each UTC day D with a "randomness" pulse it then keeps the run from the last
 pulse dated before D (or from index 0, if that is dated on D) to the first randomness pulse dated on D, which
-proves that pulse is the day's header (CONVENTION_v2.txt section 2).
+proves that pulse is the day's header (CONVENTION_v2.txt section 2), plus that round's request pulse. That a
+round number has one request pulse is checked by runs over the whole chain; verify sees only the runs file.
 """
 import argparse
 import datetime as dt
@@ -25,7 +28,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import twine_verify as tv  # noqa: E402
@@ -35,14 +38,34 @@ BASE_URL = "https://api.entwine.me"
 FORMAT = "bo-j CURBy-Q day runs v1"
 
 
+RETRY_DELAY = 1.0          # seconds; doubled at each try (tests set it lower)
+MAX_CONSECUTIVE_FAILED = 20
+
+
 class Failed(Exception):
     pass
 
 
-def get_raw(url, tries=6):
-    """The response body as text, exactly as served; None for 404."""
+class Stopped(Exception):
+    pass
+
+
+def _retry_after(e):
+    v = e.headers.get("Retry-After") if e.headers else None
+    try:
+        return max(0.0, float(v))
+    except (TypeError, ValueError):
+        return 0.0                              # absent, or an HTTP date: use the back-off alone
+
+
+def get_raw(url, tries=6, stop=None):
+    """The response body as text, exactly as served; None for 404. Honours Retry-After on 429 and 503. Raises
+    Stopped as soon as `stop` (a threading.Event) is set, Failed when every try failed."""
     err = None
     for k in range(tries):
+        if stop is not None and stop.is_set():
+            raise Stopped()
+        delay = RETRY_DELAY * 2 ** k
         try:
             req = urllib.request.Request(url, headers={"Accept": "application/json",
                                                        "User-Agent": "entanglement-time-capsule/1"})
@@ -51,15 +74,58 @@ def get_raw(url, tries=6):
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return None
+            if e.code in (429, 503):
+                delay = max(delay, _retry_after(e))
             err = e
         except Exception as e:
             err = e
-        time.sleep(min(60, 2 ** k))
+        if k + 1 < tries:
+            delay = min(delay, 600.0)
+            if stop is not None:
+                if stop.wait(delay):
+                    raise Stopped()
+            else:
+                time.sleep(delay)
     raise Failed(f"{url}: {err}")
 
 
 def content(obj):
     return obj["data"]["content"]
+
+
+def parse_round(body, n):
+    """The pulses of round n from a served body; [] for 404 or an empty answer. Failed if it is not a JSON list
+    of pulses of round n."""
+    if body is None:
+        return []
+    try:
+        pulses = tv.loads(body)
+        if not isinstance(pulses, list):
+            raise TypeError("not a list")
+        for p in pulses:
+            c = content(p)
+            if not isinstance(c["index"], int) or isinstance(c["index"], bool):
+                raise TypeError("index is not an integer")
+            if c["payload"].get("round") != n:
+                raise Failed(f"round {n}: the answer holds a pulse of round {c['payload'].get('round')!r}")
+    except Failed:
+        raise
+    except (tv.Invalid, KeyError, TypeError, AttributeError) as e:
+        raise Failed(f"round {n}: not a list of pulses ({e})") from None
+    return pulses
+
+
+def saved_rounds(path):
+    """Rounds already saved with at least one pulse; rounds saved empty (404 or []) are asked for again."""
+    done = set()
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                if line.strip():
+                    rec = tv.loads(line)
+                    if rec["body"] and parse_round(rec["body"], rec["round"]):
+                        done.add(rec["round"])
+    return done
 
 
 # ---- fetch ----
@@ -68,61 +134,139 @@ def cmd_fetch(a):
     chain_path = os.path.join(a.raw, "chain.json")
     if not os.path.exists(chain_path):
         body = get_raw(f"{a.base_url}/chains/{a.chain}")
-        tv.check_chain_record(json.loads(body), a.chain)
+        if body is None:
+            sys.exit("the API does not know the CURBy-Q chain record (404); try again later")
+        tv.check_chain_record(tv.loads(body), a.chain)
         with open(chain_path, "w", encoding="utf-8", newline="\n") as f:
             f.write(body.rstrip("\n") + "\n")
     rounds_path = os.path.join(a.raw, "rounds.jsonl")
     for path in (rounds_path, os.path.join(a.raw, "pulses.jsonl")):
         drop_partial_line(path)
-    done = set()
-    if os.path.exists(rounds_path):
-        with open(rounds_path, encoding="utf-8") as f:
-            for line in f:
-                if line.strip():
-                    done.add(json.loads(line)["round"])
-    last = a.last
-    if last is None:
-        latest = json.loads(get_raw(f"{a.base_url}/curbyq/round/latest"))
-        last = max(content(p)["payload"]["round"] for p in latest)
+    done = saved_rounds(rounds_path)
+
+    # the end of the chain: never lowered by a later, smaller answer (latest.json keeps the highest seen)
+    latest_path = os.path.join(a.raw, "latest.json")
+    body = get_raw(f"{a.base_url}/curbyq/round/latest")
+    latest = parse_latest(body)
+    if latest is None:
+        sys.exit("the API gave no latest round; try again later")
+    old = None
+    if os.path.exists(latest_path):
+        with open(latest_path, encoding="utf-8") as f:
+            old = tv.load(f)
+        if old["top"] > latest["top"]:
+            print(f"the API's latest round ({latest['round']}) is older than one seen before ({old['round']}); "
+                  f"keeping the higher end of chain", flush=True)
+            latest = old
+    if latest is not old:
+        latest["fetched_utc"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with open(latest_path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(latest, separators=(",", ":")) + "\n")
+    last = latest["round"] if a.last is None else a.last
     todo = [n for n in range(a.first, last + 1) if n not in done]
-    print(f"rounds {a.first}-{last}: {len(done)} already saved, {len(todo)} to fetch", flush=True)
-    lock, failed, t0 = threading.Lock(), [], time.time()
-    with open(rounds_path, "a", encoding="utf-8", newline="\n") as fo, ThreadPoolExecutor(a.workers) as ex:
-        futs = {ex.submit(get_raw, f"{a.base_url}/curbyq/round/{n}"): n for n in todo}
-        for k, fut in enumerate(as_completed(futs), 1):
-            n = futs[fut]
-            try:
-                body = fut.result()
-            except Failed as e:
-                failed.append(n)
-                print(f"  skipped for now: {e}", flush=True)
-                continue
-            pulses = json.loads(body) if body else []
-            if any(content(p)["payload"].get("round") != n for p in pulses):
-                ex.shutdown(wait=False, cancel_futures=True)
-                sys.exit(f"stopped: round {n} holds a pulse of another round; report this")
-            with lock:
-                fo.write(json.dumps({"round": n, "body": body}, separators=(",", ":")) + "\n")
-                fo.flush()
-            if k % 500 == 0 or k == len(todo):
-                rate = k / (time.time() - t0)
-                print(f"  {k}/{len(todo)}  ({rate:.1f}/s, ~{(len(todo) - k) / rate / 60:.0f} min left)", flush=True)
+    print(f"chain ends at round {latest['round']}, pulse index {latest['top']}; rounds {a.first}-{last}: "
+          f"{len(done)} already saved, {len(todo)} to fetch", flush=True)
+
+    failed, empty, t0 = [], [], time.time()
+    stop = threading.Event()
+    ex = ThreadPoolExecutor(a.workers)
+    pending, queue, consecutive, k = {}, iter(todo), 0, 0
+    try:
+        with open(rounds_path, "a", encoding="utf-8", newline="\n") as fo:
+            while True:
+                while len(pending) < 2 * a.workers:          # only a few requests queued at a time
+                    n = next(queue, None)
+                    if n is None:
+                        break
+                    pending[ex.submit(get_raw, f"{a.base_url}/curbyq/round/{n}", stop=stop)] = n
+                if not pending:
+                    break
+                finished, _ = wait(pending, timeout=1.0, return_when=FIRST_COMPLETED)   # wakes for Ctrl-C
+                for fut in finished:
+                    n = pending.pop(fut)
+                    k += 1
+                    try:
+                        body = fut.result()
+                        pulses = parse_round(body, n)
+                    except Failed as e:
+                        failed.append(n)
+                        consecutive += 1
+                        print(f"  skipped for now: {e}", flush=True)
+                        if consecutive >= MAX_CONSECUTIVE_FAILED:
+                            raise Stopped(f"{consecutive} rounds in a row failed: the API seems down or "
+                                          f"changed; nothing more was asked. Run the same command later.")
+                        continue
+                    consecutive = 0
+                    if not pulses:
+                        empty.append(n)
+                        continue
+                    fo.write(json.dumps({"round": n, "body": body}, separators=(",", ":")) + "\n")
+                    fo.flush()
+                    if k % 500 == 0:
+                        rate = k / (time.time() - t0)
+                        print(f"  {k}/{len(todo)}  ({rate:.1f}/s, ~{(len(todo) - k) / rate / 60:.0f} min left)",
+                              flush=True)
+    except BaseException as e:
+        stop.set()
+        ex.shutdown(wait=False, cancel_futures=True)
+        if isinstance(e, Stopped):
+            sys.exit(f"stopped: {e}")
+        if isinstance(e, KeyboardInterrupt):
+            sys.exit("stopped by Ctrl-C; what was saved is kept. Run the same command to go on.")
+        raise
+    finally:
+        ex.shutdown(wait=True)
+    if empty:
+        print(f"{len(empty)} rounds answered empty (404 or []); they will be asked again next time, and their "
+              f"pulses are fetched one by one below", flush=True)
     if failed:
         sys.exit(f"{len(failed)} rounds could not be fetched; run the same command again")
-    # pulses that no round holds
+    if a.last is not None:
+        print("fetch of the chosen rounds complete (--last given: the chain is not checked for completeness)")
+        return
+
+    # pulses that no round holds, up to the end of the chain
     have = {content(p)["index"] for p in iter_pulses(a.raw)}
-    top = max(have)
-    missing = [i for i in range(top + 1) if i not in have]
-    print(f"{len(have)} pulses saved, indices 0-{top}; {len(missing)} not in any round", flush=True)
+    missing = [i for i in range(latest["top"] + 1) if i not in have]
+    print(f"{len(have)} pulses saved, indices 0-{latest['top']} expected; {len(missing)} not in any round",
+          flush=True)
     if missing:
         with open(os.path.join(a.raw, "pulses.jsonl"), "a", encoding="utf-8", newline="\n") as fo:
             for i in missing:
-                body = get_raw(f"{a.base_url}/chains/{a.chain}/pulses/{i}")
-                if body is None:
+                try:
+                    body = get_raw(f"{a.base_url}/chains/{a.chain}/pulses/{i}")
+                    obj = tv.loads(body) if body is not None else None
+                    if obj is not None and content(obj)["index"] != i:
+                        raise Failed(f"pulse {i}: the answer is pulse {content(obj)['index']}")
+                except (Failed, tv.Invalid, KeyError, TypeError) as e:
+                    print(f"  pulse {i}: {e}", flush=True)
+                    continue
+                if obj is None:
                     print(f"  pulse {i}: not found on the API", flush=True)
                     continue
                 fo.write(json.dumps({"index": i, "body": body}, separators=(",", ":")) + "\n")
-    print("fetch complete; next: python copy_curbyq.py runs")
+                fo.flush()
+        have = {content(p)["index"] for p in iter_pulses(a.raw)}
+        missing = [i for i in range(latest["top"] + 1) if i not in have]
+    if missing:
+        sys.exit(f"{len(missing)} pulses up to index {latest['top']} are still missing (first {missing[:5]}); "
+                 f"run the same command again later")
+    print(f"fetch complete: every pulse 0-{latest['top']} saved; next: python copy_curbyq.py runs")
+
+
+def parse_latest(body):
+    """{"round": newest round, "top": its highest pulse index, "body": the answer}, or None."""
+    if body is None:
+        return None
+    try:
+        pulses = tv.loads(body)
+        rnd = max(content(p)["payload"]["round"] for p in pulses)
+        top = max(content(p)["index"] for p in pulses)
+    except (tv.Invalid, KeyError, TypeError, ValueError, AttributeError):
+        return None
+    if not isinstance(rnd, int) or not isinstance(top, int):
+        return None
+    return {"round": rnd, "top": top, "body": body}
 
 
 def iter_pulses(raw):
@@ -130,14 +274,14 @@ def iter_pulses(raw):
     with open(os.path.join(raw, "rounds.jsonl"), encoding="utf-8") as f:
         for line in f:
             if line.strip():
-                body = json.loads(line)["body"]
-                yield from (json.loads(body) if body else [])
+                body = tv.loads(line)["body"]
+                yield from (tv.loads(body) if body else [])
     extra = os.path.join(raw, "pulses.jsonl")
     if os.path.exists(extra):
         with open(extra, encoding="utf-8") as f:
             for line in f:
                 if line.strip():
-                    yield json.loads(json.loads(line)["body"])
+                    yield tv.loads(tv.loads(line)["body"])
 
 
 def drop_partial_line(path):
@@ -145,9 +289,21 @@ def drop_partial_line(path):
     if not os.path.exists(path):
         return
     with open(path, "rb+") as f:
-        data = f.read()
-        if data and not data.endswith(b"\n"):
-            f.truncate(data.rfind(b"\n") + 1)
+        end = f.seek(0, os.SEEK_END)
+        pos = end
+        while pos > 0:
+            step = min(65536, pos)
+            f.seek(pos - step)
+            chunk = f.read(step)
+            if pos == end and chunk.endswith(b"\n"):
+                return
+            cut = chunk.rfind(b"\n")
+            if cut >= 0:
+                pos = pos - step + cut + 1
+                break
+            pos -= step
+        if pos < end:
+            f.truncate(pos)
             print(f"{path}: removed an unfinished last line", flush=True)
 
 
@@ -163,15 +319,19 @@ def load_pulses(raw):
 
 
 # ---- runs ----
-TS = re.compile(r"^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$")
+TS = re.compile(r"(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z", re.ASCII)
+DAY = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 
 
 def when(obj):
     ts = content(obj)["payload"]["timestamp"]
-    m = TS.match(ts) if isinstance(ts, str) else None
+    m = TS.fullmatch(ts) if isinstance(ts, str) else None
     if not m:
         raise tv.Invalid(f"unexpected timestamp {ts!r}")
-    return dt.datetime.fromisoformat(ts[:-1]).replace(tzinfo=dt.timezone.utc)
+    try:
+        return dt.datetime.fromisoformat(ts[:-1]).replace(tzinfo=dt.timezone.utc)
+    except ValueError:
+        raise tv.Invalid(f"unexpected timestamp {ts!r}") from None
 
 
 def day_of(obj):
@@ -248,7 +408,11 @@ def build_runs(chain_obj, pulses, verify=True, expected_chain=CHAIN_CID):
     for obj in iterate():
         i = content(obj)["index"]
         if i in needed and i not in keep:
+            if tv.from_dag_json(obj["cid"]).raw != info[i][0]:
+                raise tv.Invalid(f"pulse {i} changed between the two passes; the raw folder is being modified")
             keep[i] = obj
+    if needed - set(keep):
+        raise tv.Invalid("pulses disappeared between the two passes; the raw folder is being modified")
     return [(day, [keep[j] for j in r], keep[q]) for day, r, q in plan]
 
 
@@ -264,7 +428,7 @@ def dump_runs(path, chain_obj, runs, made):
 
 def cmd_runs(a):
     with open(os.path.join(a.raw, "chain.json"), encoding="utf-8") as f:
-        chain_obj = json.load(f)
+        chain_obj = tv.load(f)
     print("verifying every pulse (CID, signature, links); this takes a few minutes", flush=True)
     runs = build_runs(chain_obj, lambda: iter_pulses(a.raw), expected_chain=a.chain)
     made = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -280,7 +444,7 @@ def check_run(day, pulses, request, chain_cid, key):
     """CONVENTION_v3 section 5: every pulse from the last pulse dated before D (or from index 0, if that is dated
     on D) to the header, consecutive and linked, the header being the first randomness pulse dated on D. Returns
     the header's 16 bits."""
-    if not isinstance(day, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) or not pulses:
+    if not isinstance(day, str) or not DAY.fullmatch(day) or not isinstance(pulses, list) or not pulses:
         raise tv.Invalid(f"{day}: malformed day entry")
     cids = []
     for obj in pulses:
@@ -305,59 +469,86 @@ def check_run(day, pulses, request, chain_cid, key):
         raise tv.Invalid(f"{day}: run holds a pulse not dated on the day after its first")
     if not is_randomness(pulses[-1]) or any(is_randomness(p) for p in body[:-1]):
         raise tv.Invalid(f"{day}: last pulse is not the day's first randomness pulse")
-    _, rq = tv.check_pulse(request, chain_cid, key)
+    rq_cid, rq = tv.check_pulse(request, chain_cid, key)
     head = content(pulses[-1])
     if (rq["payload"].get("stage") != "request" or rq["payload"].get("round") != head["payload"].get("round")
-            or rq["index"] >= head["index"]):
+            or not isinstance(rq["index"], int) or rq["index"] >= head["index"]):
         raise tv.Invalid(f"{day}: request pulse is not the header's round's")
+    first = content(pulses[0])["index"]
+    if rq["index"] >= first and cids[rq["index"] - first] != rq_cid:
+        raise tv.Invalid(f"{day}: request pulse is not the run's own pulse at index {rq['index']}")
+    own = [cid for p, cid in zip(pulses, cids) if content(p)["payload"].get("stage") == "request"
+           and content(p)["payload"].get("round") == head["payload"].get("round")]
+    if own and rq_cid not in own:
+        raise tv.Invalid(f"{day}: the run holds its round's request pulse, and the entry names another")
     return header_bits(pulses[-1], request)
+
+
+MALFORMED = (KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError, RecursionError)
 
 
 def check_runs_file(path, quiet=False, expected_chain=CHAIN_CID):
     with open(path, encoding="utf-8") as f:
-        doc = json.load(f)
-    if doc.get("format") != FORMAT:
+        doc = tv.load(f)
+    if not isinstance(doc, dict) or doc.get("format") != FORMAT or not isinstance(doc.get("days"), list):
         raise tv.Invalid("not a CURBy-Q runs file")
-    chain_cid, key = tv.check_chain_record(doc["chain"], expected_chain)
+    chain_cid, key = tv.check_chain_record(doc.get("chain"), expected_chain)
     seen, headers = set(), {}
-    for entry in doc["days"]:
+    for n, entry in enumerate(doc["days"]):
+        if not isinstance(entry, dict) or set(entry) != {"day", "pulses", "request"}:
+            raise tv.Invalid(f"day entry {n}: unexpected fields")
         d = entry["day"]
         if d in seen:
             raise tv.Invalid(f"{d}: two runs")
         seen.add(d)
-        if set(entry) != {"day", "pulses", "request"}:
-            raise tv.Invalid(f"{d}: unexpected fields")
-        headers[d] = check_run(d, entry["pulses"], entry["request"], chain_cid, key)
+        try:
+            headers[d] = check_run(d, entry["pulses"], entry["request"], chain_cid, key)
+        except tv.Invalid:
+            raise
+        except MALFORMED as e:
+            raise tv.Invalid(f"{d}: malformed: {e!r}") from None
     if not quiet:
         print(f"{path}: chain record and {len(headers)} day runs verified offline")
     return headers
 
 
+# CURBY_NOTE_v1_B.txt: run 2 started at round 1, so its 2023-10-26 header pulse is index 5 (round 1); the
+# day's first randomness pulse is index 2 (round 0). That one difference is expected.
+KNOWN_DIFFERENCES = {"2023-10-26": {"copy": 2, "run2": 5}}
+
+
 def compare_run2(runs_path, headers, run2_path):
-    """Compare with run 2's curbyq.jsonl (fetch_curby.py): same days, same header pulse, same 16 bits."""
+    """Compare with run 2's curbyq.jsonl (fetch_curby.py): same days, same header pulse, same 16 bits, apart from
+    the difference CURBY_NOTE_v1_B.txt records."""
     with open(runs_path, encoding="utf-8") as f:
-        index = {e["day"]: content(e["pulses"][-1])["index"] for e in json.load(f)["days"]}
+        index = {e["day"]: content(e["pulses"][-1])["index"] for e in tv.load(f)["days"]}
     first = {}
     with open(run2_path, encoding="utf-8") as f:
         for line in f:
             if line.strip():
-                r = json.loads(line)
+                r = tv.loads(line)
                 d = r["timeStamp"][:10]
                 if d not in first or r["timeStamp"] < first[d]["timeStamp"]:
                     first[d] = r
-    bad = [d for d in sorted(set(headers) | set(first))
-           if d not in headers or d not in first or first[d]["pulseIndex"] != index[d]
-           or first[d]["outputValue"][:4] != headers[d]]
+    differ = [d for d in sorted(set(headers) | set(first))
+              if d not in headers or d not in first or first[d]["pulseIndex"] != index[d]
+              or first[d]["outputValue"][:4] != headers[d]]
+    known = [d for d in differ if d in KNOWN_DIFFERENCES and d in headers and d in first
+             and index[d] == KNOWN_DIFFERENCES[d]["copy"] and first[d]["pulseIndex"] == KNOWN_DIFFERENCES[d]["run2"]]
+    for d in known:
+        print(f"  expected (CURBY_NOTE_v1_B.txt): {d} copy={headers[d]}@{index[d]} "
+              f"run2={first[d]['outputValue'][:4]}@{first[d]['pulseIndex']}")
+    bad = [d for d in differ if d not in known]
     for d in bad[:20]:
         print(f"  differs: {d} copy={headers.get(d)}@{index.get(d)} "
               f"run2={first.get(d, {}).get('outputValue', '')[:4]}@{first.get(d, {}).get('pulseIndex')}")
     print(f"compared with {run2_path}: {len(headers)} days in the copy, {len(first)} in run 2, "
-          f"{len(bad)} differ")
+          f"{len(bad)} differ" + (f" (and {len(known)} expected difference)" if known else ""))
     return not bad
 
 
 def cmd_verify(a):
-    headers = check_runs_file(a.file)
+    headers = check_runs_file(a.file, expected_chain=a.chain)
     if a.headers:
         for d, h in sorted(headers.items()):
             print(d, h)
@@ -383,11 +574,16 @@ def main(argv=None):
     v.add_argument("file")
     v.add_argument("--headers", action="store_true", help="print each day's 16-bit header")
     v.add_argument("--compare", metavar="CURBYQ_JSONL", help="also compare with run 2's curbyq.jsonl")
+    v.add_argument("--chain", default=CHAIN_CID, help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     try:
         {"fetch": cmd_fetch, "runs": cmd_runs, "verify": cmd_verify}[a.cmd](a)
     except tv.Invalid as e:
         sys.exit(f"INVALID: {e}")
+    except MALFORMED as e:
+        if a.cmd == "fetch":
+            raise
+        sys.exit(f"INVALID: malformed input: {e!r}")
 
 
 if __name__ == "__main__":
