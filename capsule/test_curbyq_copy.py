@@ -865,7 +865,7 @@ def test_fetch_implausible_latest_refused(three_days, tmp_path, fast_retries):
 def test_gap_fill_stops_after_repeated_failures(three_days, tmp_path, fast_retries):
     """N3: the gap fill stops after 20 failed pulses in a row and says how to reset the end of the chain."""
     c = FakeChain(seed=13)
-    for r in range(40):
+    for r in range(15):                                         # 14 empty rounds: fewer than 20 in a row
         c.round(r, "2024-01-01T10:00:00Z", "2024-01-01T10:00:01Z", "2024-01-01T10:00:02Z")
     api = StandIn(c, lambda p: (200, [], {}) if "/round/" in p and not p.endswith(("/latest", "/round/0"))
                   else (500, b"down", {}) if "/pulses/" in p else None)
@@ -902,3 +902,47 @@ def test_damaged_rounds_file_message(three_days, tmp_path):
 def test_deeply_nested_json_is_invalid():
     with pytest.raises(tv.Invalid):
         tv.loads("[" * 100000 + "]" * 100000)
+
+
+def test_fetch_unsigned_latest_refused(three_days, tmp_path, fast_retries):
+    """R1: a plausible but unsigned latest answer is refused, and never stored."""
+    bogus = copy.deepcopy(three_days.pulses[12])
+    bogus["data"]["content"]["payload"]["round"] = 3000
+    bogus["data"]["content"]["index"] = 9000
+    api = StandIn(three_days, lambda p: (200, [bogus], {}) if p.endswith("/latest") else None)
+    try:
+        with pytest.raises(SystemExit, match="does not verify"):
+            fetch(api, tmp_path / "raw")
+    finally:
+        api.close()
+    assert not (tmp_path / "raw" / "latest.json").exists()
+    assert not any("/round/" in p and not p.endswith("/latest") for p in api.paths())
+
+
+def test_fetch_stops_after_20_empty_rounds(tmp_path, fast_retries):
+    """R1: a run of empty rounds (here a signed chain that jumps from round 2 to round 100) stops after 20."""
+    c = FakeChain(seed=14)
+    for r in (0, 1, 2, 100):
+        c.round(r, "2024-01-01T10:00:00Z", "2024-01-01T10:00:01Z", "2024-01-01T10:00:02Z")
+    api = StandIn(c)
+    try:
+        with pytest.raises(SystemExit, match="came back empty"):
+            fetch(api, tmp_path / "raw")
+    finally:
+        api.close()
+    asked = {p for p in api.paths() if "/round/" in p and not p.endswith("/latest")}
+    assert len(asked) <= 3 + cc.MAX_CONSECUTIVE_FAILED + 4
+
+
+def test_stored_latest_that_does_not_verify_is_replaced(three_days, tmp_path, fast_retries):
+    raw = tmp_path / "raw"
+    api = StandIn(three_days)
+    try:
+        fetch(api, raw)
+        stored = tv.loads((raw / "latest.json").read_text(encoding="utf-8"))
+        stored["top"] = 19
+        (raw / "latest.json").write_text(json.dumps(stored), encoding="utf-8")
+        fetch(api, raw)
+    finally:
+        api.close()
+    assert tv.loads((raw / "latest.json").read_text(encoding="utf-8"))["top"] == 14

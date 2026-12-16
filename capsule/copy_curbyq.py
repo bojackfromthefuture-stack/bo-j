@@ -35,7 +35,7 @@ import twine_verify as tv  # noqa: E402
 
 CHAIN_CID = "bafyriqhijw5soalbtppuwwjbskfiriqy6swa5qd5trgbzx4nypnu7mp7iyhx7m2iin2nxnglmngvjgirzb7bvlisxq3uygoik7ozbybxnftiw"
 BASE_URL = "https://api.entwine.me"
-FORMAT = "bo-j CURBy-Q day runs v1"
+FORMAT = "bo-j CURBy-Q day runs v2"            # v2: every day entry has a "lead"
 
 
 URL_TIMEOUT = 20.0         # seconds, per connection and per read
@@ -158,11 +158,18 @@ def cmd_fetch(a):
     if not plausible(latest):
         sys.exit(f"the API's latest answer is implausible (round {latest['round']}, pulse index {latest['top']}: "
                  f"a round holds about 3 pulses); try again later, or report this")
+    with open(chain_path, encoding="utf-8") as f:
+        chain_cid, key = tv.check_chain_record(tv.load(f), a.chain)
+    if not signed_latest(latest, chain_cid, key):
+        sys.exit("the API's latest answer does not verify against the chain record; try again later, or report "
+                 "this")
     old = None
     if os.path.exists(latest_path):
         with open(latest_path, encoding="utf-8") as f:
             old = tv.load(f)
-        if old["top"] > latest["top"]:
+        if not signed_latest(old, chain_cid, key):
+            print(f"{latest_path} does not verify against the chain record; replacing it", flush=True)
+        elif old["top"] > latest["top"]:
             print(f"the API's latest round ({latest['round']}) is older than one seen before ({old['round']}); "
                   f"keeping the higher end of chain (delete {latest_path} to reset it, if that end was wrong)",
                   flush=True)
@@ -199,16 +206,20 @@ def cmd_fetch(a):
                         pulses = parse_round(body, n)
                     except Failed as e:
                         failed.append(n)
-                        consecutive += 1
                         print(f"  skipped for now: {e}", flush=True)
+                        pulses = None
+                    else:
+                        if not pulses:
+                            empty.append(n)
+                    if not pulses:                  # failed or empty: 20 in a row stop the run
+                        consecutive += 1
                         if consecutive >= MAX_CONSECUTIVE_FAILED:
-                            raise Stopped(f"{consecutive} rounds in a row failed: the API seems down or "
-                                          f"changed; nothing more was asked. Run the same command later.")
+                            raise Stopped(f"{consecutive} rounds in a row failed or came back empty: the API seems "
+                                          f"down or changed; nothing more was asked. Run the same command later. "
+                                          f"If the end of the chain (round {latest['round']}) looks wrong, delete "
+                                          f"{latest_path} to reset it.")
                         continue
                     consecutive = 0
-                    if not pulses:
-                        empty.append(n)
-                        continue
                     fo.write(json.dumps({"round": n, "body": body}, separators=(",", ":")) + "\n")
                     fo.flush()
                     if k % 500 == 0:
@@ -281,6 +292,18 @@ def fill_gaps(a, top):
         sys.exit(f"{n_missing} pulses up to index {top} are still missing (first {first}); run the same command "
                  f"again later")
     print(f"fetch complete: every pulse 0-{top} saved; next: python copy_curbyq.py runs")
+
+
+def signed_latest(latest, chain_cid, key):
+    """The latest answer's pulses are all CURBy's, on this chain, and give the stated round and top."""
+    try:
+        pulses = tv.loads(latest["body"])
+        for p in pulses:
+            tv.check_pulse(p, chain_cid, key)
+        return (max(content(p)["payload"]["round"] for p in pulses) == latest["round"]
+                and max(content(p)["index"] for p in pulses) == latest["top"])
+    except (tv.Invalid, KeyError, TypeError, ValueError, AttributeError):
+        return False
 
 
 def plausible(latest):
