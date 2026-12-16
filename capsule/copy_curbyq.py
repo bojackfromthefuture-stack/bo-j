@@ -15,8 +15,8 @@ it is the only copy outside CURBy's own servers. runs checks every pulse's CID a
 chain record (twine_verify.py), that indices run 0, 1, 2, ... without a gap, and that each pulse's links[0] is
 the CID of the pulse before. For each UTC day D with a "randomness" pulse it then keeps the run from the last
 pulse dated before D (or from index 0, if that is dated on D) to the first randomness pulse dated on D, which
-proves that pulse is the day's header (CONVENTION_v2.txt section 2), plus that round's request pulse. That a
-round number has one request pulse is checked by runs over the whole chain; verify sees only the runs file.
+proves that pulse is the day's header (CONVENTION_v2.txt section 2), plus that round's request pulse. If that
+request lies before the run, the entry's lead holds the pulses linking it to the run.
 """
 import argparse
 import datetime as dt
@@ -38,6 +38,7 @@ BASE_URL = "https://api.entwine.me"
 FORMAT = "bo-j CURBy-Q day runs v1"
 
 
+URL_TIMEOUT = 20.0         # seconds, per connection and per read
 RETRY_DELAY = 1.0          # seconds; doubled at each try (tests set it lower)
 MAX_CONSECUTIVE_FAILED = 20
 
@@ -69,7 +70,7 @@ def get_raw(url, tries=6, stop=None):
         try:
             req = urllib.request.Request(url, headers={"Accept": "application/json",
                                                        "User-Agent": "entanglement-time-capsule/1"})
-            with urllib.request.urlopen(req, timeout=30) as f:
+            with urllib.request.urlopen(req, timeout=URL_TIMEOUT) as f:
                 return f.read().decode("utf-8")
         except urllib.error.HTTPError as e:
             if e.code == 404:
@@ -142,7 +143,11 @@ def cmd_fetch(a):
     rounds_path = os.path.join(a.raw, "rounds.jsonl")
     for path in (rounds_path, os.path.join(a.raw, "pulses.jsonl")):
         drop_partial_line(path)
-    done = saved_rounds(rounds_path)
+    try:
+        done = saved_rounds(rounds_path)
+    except (Failed, tv.Invalid, KeyError, TypeError) as e:
+        sys.exit(f"{rounds_path} is damaged ({e}); it was not written by this tool as it stands. Move it aside "
+                 f"and run again, or report this")
 
     # the end of the chain: never lowered by a later, smaller answer (latest.json keeps the highest seen)
     latest_path = os.path.join(a.raw, "latest.json")
@@ -150,13 +155,17 @@ def cmd_fetch(a):
     latest = parse_latest(body)
     if latest is None:
         sys.exit("the API gave no latest round; try again later")
+    if not plausible(latest):
+        sys.exit(f"the API's latest answer is implausible (round {latest['round']}, pulse index {latest['top']}: "
+                 f"a round holds about 3 pulses); try again later, or report this")
     old = None
     if os.path.exists(latest_path):
         with open(latest_path, encoding="utf-8") as f:
             old = tv.load(f)
         if old["top"] > latest["top"]:
             print(f"the API's latest round ({latest['round']}) is older than one seen before ({old['round']}); "
-                  f"keeping the higher end of chain", flush=True)
+                  f"keeping the higher end of chain (delete {latest_path} to reset it, if that end was wrong)",
+                  flush=True)
             latest = old
     if latest is not old:
         latest["fetched_utc"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -209,6 +218,9 @@ def cmd_fetch(a):
     except BaseException as e:
         stop.set()
         ex.shutdown(wait=False, cancel_futures=True)
+        if not isinstance(e, SystemExit):
+            print(f"stopping: waiting for the requests already sent (at most {a.workers}, up to "
+                  f"{URL_TIMEOUT:.0f} s)", flush=True)
         if isinstance(e, Stopped):
             sys.exit(f"stopped: {e}")
         if isinstance(e, KeyboardInterrupt):
@@ -221,37 +233,59 @@ def cmd_fetch(a):
               f"pulses are fetched one by one below", flush=True)
     if failed:
         sys.exit(f"{len(failed)} rounds could not be fetched; run the same command again")
-    if a.last is not None:
-        print("fetch of the chosen rounds complete (--last given: the chain is not checked for completeness)")
+    if a.last is not None or a.first != 0:
+        print("fetch of the chosen rounds complete (--first or --last given: missing pulses are not filled and "
+              "the chain is not checked for completeness)")
         return
+    fill_gaps(a, latest["top"])
 
-    # pulses that no round holds, up to the end of the chain
-    have = {content(p)["index"] for p in iter_pulses(a.raw)}
-    missing = [i for i in range(latest["top"] + 1) if i not in have]
-    print(f"{len(have)} pulses saved, indices 0-{latest['top']} expected; {len(missing)} not in any round",
-          flush=True)
-    if missing:
-        with open(os.path.join(a.raw, "pulses.jsonl"), "a", encoding="utf-8", newline="\n") as fo:
-            for i in missing:
-                try:
-                    body = get_raw(f"{a.base_url}/chains/{a.chain}/pulses/{i}")
-                    obj = tv.loads(body) if body is not None else None
-                    if obj is not None and content(obj)["index"] != i:
-                        raise Failed(f"pulse {i}: the answer is pulse {content(obj)['index']}")
-                except (Failed, tv.Invalid, KeyError, TypeError) as e:
-                    print(f"  pulse {i}: {e}", flush=True)
-                    continue
-                if obj is None:
-                    print(f"  pulse {i}: not found on the API", flush=True)
-                    continue
-                fo.write(json.dumps({"index": i, "body": body}, separators=(",", ":")) + "\n")
-                fo.flush()
-        have = {content(p)["index"] for p in iter_pulses(a.raw)}
-        missing = [i for i in range(latest["top"] + 1) if i not in have]
-    if missing:
-        sys.exit(f"{len(missing)} pulses up to index {latest['top']} are still missing (first {missing[:5]}); "
-                 f"run the same command again later")
-    print(f"fetch complete: every pulse 0-{latest['top']} saved; next: python copy_curbyq.py runs")
+
+def count_missing(raw, top):
+    have = {content(p)["index"] for p in iter_pulses(raw)}
+    return have, top + 1 - sum(1 for i in have if 0 <= i <= top)
+
+
+def fill_gaps(a, top):
+    """Fetch one by one the pulses up to index `top` that no saved round holds."""
+    have, n_missing = count_missing(a.raw, top)
+    print(f"{len(have)} pulses saved, indices 0-{top} expected; {n_missing} not in any round", flush=True)
+    if n_missing:
+        consecutive = 0
+        try:
+            with open(os.path.join(a.raw, "pulses.jsonl"), "a", encoding="utf-8", newline="\n") as fo:
+                for i in (i for i in range(top + 1) if i not in have):
+                    obj = None
+                    try:
+                        body = get_raw(f"{a.base_url}/chains/{a.chain}/pulses/{i}")
+                        if body is None:
+                            raise Failed(f"pulse {i}: not found on the API")
+                        obj = tv.loads(body)
+                        if content(obj)["index"] != i:
+                            raise Failed(f"pulse {i}: the answer is pulse {content(obj)['index']}")
+                    except (Failed, tv.Invalid, KeyError, TypeError) as e:
+                        consecutive += 1
+                        print(f"  {e}", flush=True)
+                        if consecutive >= MAX_CONSECUTIVE_FAILED:
+                            sys.exit(f"stopped: {consecutive} missing pulses in a row could not be fetched. Run "
+                                     f"the same command later. If the end of the chain ({top}) looks wrong, "
+                                     f"delete {os.path.join(a.raw, 'latest.json')} to reset it.")
+                        continue
+                    consecutive = 0
+                    fo.write(json.dumps({"index": i, "body": body}, separators=(",", ":")) + "\n")
+                    fo.flush()
+        except KeyboardInterrupt:
+            sys.exit("stopped by Ctrl-C; what was saved is kept. Run the same command to go on.")
+        have, n_missing = count_missing(a.raw, top)
+    if n_missing:
+        first = [i for i in range(top + 1) if i not in have][:5]
+        sys.exit(f"{n_missing} pulses up to index {top} are still missing (first {first}); run the same command "
+                 f"again later")
+    print(f"fetch complete: every pulse 0-{top} saved; next: python copy_curbyq.py runs")
+
+
+def plausible(latest):
+    """A round holds a request, a precommit and a randomness (or error) pulse: about 3 pulses a round."""
+    return 0 <= latest["round"] and 0 <= latest["top"] <= 4 * (latest["round"] + 1)
 
 
 def parse_latest(body):
@@ -356,7 +390,9 @@ def is_randomness(obj):
 
 
 def build_runs(chain_obj, pulses, verify=True, expected_chain=CHAIN_CID):
-    """Verify the whole chain and return [(day, [pulse objects], request pulse)] for every day with a header.
+    """Verify the whole chain and return [(day, [pulse objects], request pulse, [lead pulses])] for every day with
+    a header. The lead is empty unless the header's round's request lies before the run; then it is the pulses
+    between that request and the run, so that verify can see the request is linked to the run.
     pulses: a dict {index: pulse}, or a function returning a fresh iterator over the pulses (read twice: once to
     verify everything, keeping only a small summary per pulse, and once to keep the pulses the runs need)."""
     iterate = pulses if callable(pulses) else (lambda: iter(pulses.values()))
@@ -403,7 +439,8 @@ def build_runs(chain_obj, pulses, verify=True, expected_chain=CHAIN_CID):
             if info[i][4] not in requests:
                 raise tv.Invalid(f"pulse {i}: no request pulse for its round")
             plan.append((day, range(start, i + 1), requests[info[i][4]]))
-    needed = {j for _, r, q in plan for j in (*r, q)}
+    plan = [(day, r, q, range(q + 1, r.start) if q < r.start else range(0)) for day, r, q in plan]
+    needed = {j for _, r, q, lead in plan for j in (*r, q, *lead)}
     keep = {}
     for obj in iterate():
         i = content(obj)["index"]
@@ -413,7 +450,7 @@ def build_runs(chain_obj, pulses, verify=True, expected_chain=CHAIN_CID):
             keep[i] = obj
     if needed - set(keep):
         raise tv.Invalid("pulses disappeared between the two passes; the raw folder is being modified")
-    return [(day, [keep[j] for j in r], keep[q]) for day, r, q in plan]
+    return [(day, [keep[j] for j in r], keep[q], [keep[j] for j in lead]) for day, r, q, lead in plan]
 
 
 def dump_runs(path, chain_obj, runs, made):
@@ -421,8 +458,8 @@ def dump_runs(path, chain_obj, runs, made):
         f.write('{"format":' + json.dumps(FORMAT) + ',"made_utc":' + json.dumps(made)
                 + ',"source":' + json.dumps(BASE_URL) + ',\n"chain":'
                 + json.dumps(chain_obj, separators=(",", ":"), ensure_ascii=False) + ',\n"days":[\n')
-        f.write(",\n".join(json.dumps({"day": d, "pulses": ps, "request": rq}, separators=(",", ":"),
-                                      ensure_ascii=False) for d, ps, rq in runs))
+        f.write(",\n".join(json.dumps({"day": d, "pulses": ps, "request": rq, "lead": ld}, separators=(",", ":"),
+                                      ensure_ascii=False) for d, ps, rq, ld in runs))
         f.write("\n]}\n")
 
 
@@ -434,13 +471,13 @@ def cmd_runs(a):
     made = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     dump_runs(a.out, chain_obj, runs, made)
     print(f"{len(runs)} days with a header, {runs[0][0]} to {runs[-1][0]}; "
-          f"{sum(len(p) for _, p, _ in runs)} pulses -> {a.out}")
+          f"{sum(len(p) + len(ld) + (rq not in p) for _, p, rq, ld in runs)} pulses -> {a.out}")
     check_runs_file(a.out, quiet=True, expected_chain=a.chain)
     print("re-read and verified offline: OK")
 
 
 # ---- verify (offline, CONVENTION_v3 section 5) ----
-def check_run(day, pulses, request, chain_cid, key):
+def check_run(day, pulses, request, lead, chain_cid, key):
     """CONVENTION_v3 section 5: every pulse from the last pulse dated before D (or from index 0, if that is dated
     on D) to the header, consecutive and linked, the header being the first randomness pulse dated on D. Returns
     the header's 16 bits."""
@@ -475,12 +512,27 @@ def check_run(day, pulses, request, chain_cid, key):
             or not isinstance(rq["index"], int) or rq["index"] >= head["index"]):
         raise tv.Invalid(f"{day}: request pulse is not the header's round's")
     first = content(pulses[0])["index"]
-    if rq["index"] >= first and cids[rq["index"] - first] != rq_cid:
-        raise tv.Invalid(f"{day}: request pulse is not the run's own pulse at index {rq['index']}")
-    own = [cid for p, cid in zip(pulses, cids) if content(p)["payload"].get("stage") == "request"
-           and content(p)["payload"].get("round") == head["payload"].get("round")]
-    if own and rq_cid not in own:
-        raise tv.Invalid(f"{day}: the run holds its round's request pulse, and the entry names another")
+    if not isinstance(lead, list):
+        raise tv.Invalid(f"{day}: malformed lead")
+    if rq["index"] >= first:
+        if lead:
+            raise tv.Invalid(f"{day}: a lead is given, but the request pulse is in the run")
+        if cids[rq["index"] - first] != rq_cid:
+            raise tv.Invalid(f"{day}: request pulse is not the run's own pulse at index {rq['index']}")
+    else:
+        # the request lies before the run: the lead holds every pulse between them, linked, so the request is
+        # the one that leads into this run, and no later request of the same round number lies in between
+        prev_cid, prev_index = rq_cid, rq["index"]
+        for obj in lead + [pulses[0]]:
+            cid, c = tv.check_pulse(obj, chain_cid, key)
+            links = [tv.from_dag_json(x) for x in c["links"]]
+            if c["index"] != prev_index + 1 or not links or links[0] != prev_cid:
+                raise tv.Invalid(f"{day}: the lead does not link the request pulse to the run")
+            prev_cid, prev_index = cid, c["index"]
+    rnd = head["payload"].get("round")
+    if any(content(p)["payload"].get("stage") == "request" and content(p)["payload"].get("round") == rnd
+           and cid != rq_cid for p, cid in zip(lead + pulses, [None] * len(lead) + cids)):
+        raise tv.Invalid(f"{day}: another request pulse of round {rnd} lies between the request and the header")
     return header_bits(pulses[-1], request)
 
 
@@ -495,14 +547,14 @@ def check_runs_file(path, quiet=False, expected_chain=CHAIN_CID):
     chain_cid, key = tv.check_chain_record(doc.get("chain"), expected_chain)
     seen, headers = set(), {}
     for n, entry in enumerate(doc["days"]):
-        if not isinstance(entry, dict) or set(entry) != {"day", "pulses", "request"}:
+        if not isinstance(entry, dict) or set(entry) != {"day", "pulses", "request", "lead"}:
             raise tv.Invalid(f"day entry {n}: unexpected fields")
         d = entry["day"]
         if d in seen:
             raise tv.Invalid(f"{d}: two runs")
         seen.add(d)
         try:
-            headers[d] = check_run(d, entry["pulses"], entry["request"], chain_cid, key)
+            headers[d] = check_run(d, entry["pulses"], entry["request"], entry["lead"], chain_cid, key)
         except tv.Invalid:
             raise
         except MALFORMED as e:
@@ -561,8 +613,8 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     f = sub.add_parser("fetch")
     f.add_argument("--raw", default="curbyq_raw")
-    f.add_argument("--first", type=int, default=0)
-    f.add_argument("--last", type=int)
+    f.add_argument("--first", type=int, default=0, help="first round (a partial fetch if not 0)")
+    f.add_argument("--last", type=int, help="last round (a partial fetch: gaps are not filled or checked)")
     f.add_argument("--workers", type=int, default=4, help="parallel requests (be polite)")
     f.add_argument("--base-url", default=BASE_URL)
     f.add_argument("--chain", default=CHAIN_CID, help=argparse.SUPPRESS)

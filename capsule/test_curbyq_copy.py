@@ -85,7 +85,7 @@ def test_real_day_run(tmp_path):
         for n, name in [(0, "round0.json"), (1, "round1.json")]:
             f.write(json.dumps({"round": n, "body": (DATA / name).read_text(encoding="utf-8")}) + "\n")
     runs = cc.build_runs(load("chain.json"), cc.load_pulses(str(raw)))
-    assert [(d, [p["data"]["content"]["index"] for p in ps]) for d, ps, _ in runs] == [("2023-10-26", [0, 1, 2])]
+    assert [(d, [p["data"]["content"]["index"] for p in ps]) for d, ps, *_ in runs] == [("2023-10-26", [0, 1, 2])]
     out = tmp_path / "runs.json"
     cc.dump_runs(str(out), load("chain.json"), runs, "2026-12-16T00:00:00Z")
     assert cc.check_runs_file(str(out), quiet=True) == {"2023-10-26": "ad85"}
@@ -295,9 +295,9 @@ def three_days():
 
 def test_synthetic_runs(three_days, tmp_path):
     runs = three_days.runs()
-    assert [(d, idx((d, ps))) for d, ps, _ in runs] == [
+    assert [(d, idx((d, ps))) for d, ps, *_ in runs] == [
         ("2024-01-01", [0, 1, 2]), ("2024-01-02", [6, 7, 8]), ("2024-01-04", [11, 12, 13, 14])]
-    assert [rq["data"]["content"]["index"] for *_, rq in runs] == [0, 6, 12]
+    assert [rq["data"]["content"]["index"] for _, _, rq, _ in runs] == [0, 6, 12]
     headers = three_days.check(three_days.write(tmp_path))
     assert headers["2024-01-01"] == "0001"                                   # zero byte kept or restored
     assert headers["2024-01-02"] == hashlib.sha512(b"2").hexdigest()[:4]
@@ -323,7 +323,7 @@ def test_index_zero_dated_before_day(tmp_path):
     c.add("request", 0, "2024-01-01T23:59:59.900Z").add("precommit", 0, "2024-01-02T00:00:01Z")
     c.add("randomness", 0, "2024-01-02T00:00:02Z", bytes(64))
     runs = c.runs()
-    assert [(d, idx((d, ps))) for d, ps, _ in runs] == [("2024-01-02", [0, 1, 2])]
+    assert [(d, idx((d, ps))) for d, ps, *_ in runs] == [("2024-01-02", [0, 1, 2])]
     assert c.check(c.write(tmp_path)) == {"2024-01-02": "0000"}
 
 
@@ -627,7 +627,7 @@ def test_compare_with_run2(three_days, tmp_path, capsys):
         run2.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
 
     rows = []
-    for d, ps, _ in runs:
+    for d, ps, *_ in runs:
         c = ps[-1]["data"]["content"]
         out = tv.from_dag_json(c["payload"]["randomness"])
         rows.append({"source": "CURBy-Q", "round": c["payload"]["round"], "pulseIndex": c["index"],
@@ -731,10 +731,13 @@ def test_reused_round_number(tmp_path):
             n_bits=256)
     with pytest.raises(tv.Invalid, match="two request pulses for round 0"):
         c.runs()
-    runs = [("2024-01-01", c.pulses[0:3], c.pulses[0]), ("2024-01-02", c.pulses[2:6], c.pulses[0])]
-    with pytest.raises(tv.Invalid, match="names another"):
+    runs = [("2024-01-01", c.pulses[0:3], c.pulses[0], []), ("2024-01-02", c.pulses[2:6], c.pulses[0], [c.pulses[1]])]
+    with pytest.raises(tv.Invalid, match="another request pulse of round 0"):
         c.check(c.write(tmp_path, runs))
-    runs[1] = ("2024-01-02", c.pulses[2:6], c.pulses[3])                   # its own request: 256 bits, 63 bytes
+    runs[1] = ("2024-01-02", c.pulses[2:6], c.pulses[0], [])
+    with pytest.raises(tv.Invalid, match="does not link"):
+        c.check(c.write(tmp_path, runs))
+    runs[1] = ("2024-01-02", c.pulses[2:6], c.pulses[3], [])                # its own request: 256 bits, 63 bytes
     with pytest.raises(tv.Invalid, match="not covered"):
         c.check(c.write(tmp_path, runs))
 
@@ -745,7 +748,7 @@ def test_day_with_pulses_but_no_randomness(tmp_path):
     c.add("request", 1, "2024-01-02T10:00:00Z").add("precommit", 1, "2024-01-02T10:01:00Z")   # round 1 stops
     c.round(2, "2024-01-03T10:00:00Z", "2024-01-03T10:01:00Z", "2024-01-03T10:02:00Z")
     runs = c.runs()
-    assert [(d, idx((d, ps))) for d, ps, _ in runs] == [("2024-01-01", [0, 1, 2]), ("2024-01-03", [4, 5, 6, 7])]
+    assert [(d, idx((d, ps))) for d, ps, *_ in runs] == [("2024-01-01", [0, 1, 2]), ("2024-01-03", [4, 5, 6, 7])]
     assert sorted(c.check(c.write(tmp_path))) == ["2024-01-01", "2024-01-03"]
 
 
@@ -803,3 +806,99 @@ def test_cli_malformed_says_invalid(three_days, tmp_path, edit):
 def test_timestamp_strict(ts):
     with pytest.raises(tv.Invalid, match="unexpected timestamp"):
         cc.when({"data": {"content": {"payload": {"timestamp": ts}}}})
+
+
+def straddling_chain(seed, reuse):
+    """Day 2's round starts on day 1 (request 23:58, precommit 23:59), so its request lies before the run."""
+    c = FakeChain(seed=seed)
+    c.round(0, "2024-01-01T10:00:00Z", "2024-01-01T10:01:00Z", "2024-01-01T10:02:00Z")
+    c.round(0 if reuse else 1, "2024-01-01T23:58:00Z", "2024-01-01T23:59:00Z", "2024-01-02T00:01:00Z",
+            randomness=b"\x7f" * 63, n_bits=256 if reuse else 512)
+    return c
+
+
+def test_request_before_the_run(tmp_path):
+    c = straddling_chain(11, reuse=False)
+    runs = c.runs()
+    assert [(d, idx((d, ps)), rq["data"]["content"]["index"], len(ld)) for d, ps, rq, ld in runs] == \
+        [("2024-01-01", [0, 1, 2], 0, 0), ("2024-01-02", [4, 5], 3, 0)]
+    assert c.check(c.write(tmp_path)) == {"2024-01-01": hashlib.sha512(b"0").hexdigest()[:4], "2024-01-02": "007f"}
+    bad = [runs[0], ("2024-01-02", runs[1][1], c.pulses[0], [c.pulses[1], c.pulses[2], c.pulses[3]])]
+    with pytest.raises(tv.Invalid, match="request pulse is not the header's round's"):
+        c.check(c.write(tmp_path, bad))
+
+
+def test_reused_round_request_before_the_run_refused(tmp_path):
+    """The residual of L3 (re-review of f8b4a7f): a reused round number whose second request lies before the run.
+    The first request can be named only with a lead through the second, which is refused."""
+    c = straddling_chain(12, reuse=True)
+    with pytest.raises(tv.Invalid, match="two request pulses"):
+        c.runs()
+    day2 = c.pulses[4:6]
+    for lead, match in [([c.pulses[1], c.pulses[2], c.pulses[3]], "another request pulse of round 0"),
+                        ([], "does not link"), ([c.pulses[1], c.pulses[2]], "does not link")]:
+        with pytest.raises(tv.Invalid, match=match):
+            c.check(c.write(tmp_path, [("2024-01-02", day2, c.pulses[0], lead)]))
+    with pytest.raises(tv.Invalid, match="not covered"):              # its own request: 256 bits, 63 bytes
+        c.check(c.write(tmp_path, [("2024-01-02", day2, c.pulses[3], [])]))
+
+
+def test_lead_when_the_request_is_in_the_run_refused(three_days, tmp_path):
+    with pytest.raises(tv.Invalid, match="a lead is given"):
+        three_days.check(doc_with(three_days, tmp_path,
+                                  lambda d: d["days"][1].__setitem__("lead", [three_days.pulses[5]])))
+
+
+def test_fetch_implausible_latest_refused(three_days, tmp_path, fast_retries):
+    """N2: a latest answer far beyond its round is refused, and never stored."""
+    bogus = copy.deepcopy(three_days.pulses[12])
+    bogus["data"]["content"]["index"] = 10 ** 9
+    api = StandIn(three_days, lambda p: (200, [bogus], {}) if p.endswith("/latest") else None)
+    try:
+        with pytest.raises(SystemExit, match="implausible"):
+            fetch(api, tmp_path / "raw")
+    finally:
+        api.close()
+    assert not (tmp_path / "raw" / "latest.json").exists()
+
+
+def test_gap_fill_stops_after_repeated_failures(three_days, tmp_path, fast_retries):
+    """N3: the gap fill stops after 20 failed pulses in a row and says how to reset the end of the chain."""
+    c = FakeChain(seed=13)
+    for r in range(40):
+        c.round(r, "2024-01-01T10:00:00Z", "2024-01-01T10:00:01Z", "2024-01-01T10:00:02Z")
+    api = StandIn(c, lambda p: (200, [], {}) if "/round/" in p and not p.endswith(("/latest", "/round/0"))
+                  else (500, b"down", {}) if "/pulses/" in p else None)
+    try:
+        with pytest.raises(SystemExit, match="latest.json to reset"):
+            fetch(api, tmp_path / "raw")
+    finally:
+        api.close()
+    asked = {p for p in api.paths() if "/pulses/" in p}
+    assert len(asked) == cc.MAX_CONSECUTIVE_FAILED
+
+
+def test_partial_fetch_skips_the_gap_fill(three_days, tmp_path):
+    api = StandIn(three_days)
+    try:
+        fetch(api, tmp_path / "raw", "--first", "3")
+    finally:
+        api.close()
+    assert not any("/pulses/" in p for p in api.paths())
+
+
+def test_damaged_rounds_file_message(three_days, tmp_path):
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    (raw / "rounds.jsonl").write_text('{"round":1,"body":"[1]"}\n', encoding="utf-8")
+    api = StandIn(three_days)
+    try:
+        with pytest.raises(SystemExit, match="damaged"):
+            fetch(api, raw)
+    finally:
+        api.close()
+
+
+def test_deeply_nested_json_is_invalid():
+    with pytest.raises(tv.Invalid):
+        tv.loads("[" * 100000 + "]" * 100000)

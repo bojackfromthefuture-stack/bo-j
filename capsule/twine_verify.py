@@ -84,8 +84,8 @@ def _no_const(c):
 def loads(text):
     try:
         return json.loads(text, object_pairs_hook=_no_dups, parse_constant=_no_const)
-    except ValueError as e:
-        raise Invalid(f"not JSON: {e}") from None
+    except (ValueError, RecursionError) as e:
+        raise Invalid(f"not JSON: {e!r}") from None
 
 
 def load(f):

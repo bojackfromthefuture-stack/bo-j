@@ -122,7 +122,9 @@ taken from the API's latest round and never lowered by a later answer (`curbyq_r
 dated before the day to the day's first randomness pulse, plus that round's signed request pulse (its `nBitsOut`
 decides whether a dropped leading zero byte is restored, as CURBY_NOTE_v1_A.txt says). That each round number has
 one request pulse is checked by `runs` over the whole chain; `verify` sees only the runs file, so it also requires
-the request to be the run's own pulse whenever the run holds it. `--compare` expects one difference, recorded in
+the request to be the run's own pulse whenever the run holds it. When the request lies before the run (a round
+that began the day before), the entry's `lead` holds the pulses between them, linked, so `verify` can check that no
+other request of that round number lies in between. `--compare` expects one difference, recorded in
 CURBY_NOTE_v1_B.txt: run 2 started at round 1, so its 2023-10-26 header is index 5, where the day's first randomness
 pulse is index 2; any other difference stops it. `curbyq_raw/` is not committed;
 keep it, as it may be the only full copy of the chain outside CURBy's servers. `python -m pytest -q test_curbyq_copy.py`
