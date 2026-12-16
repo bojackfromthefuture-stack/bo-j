@@ -100,6 +100,27 @@ its own SHA-256, `LETTER = 367918c233d67de3951bb4861a9e0a0e888cab486b46b1fab6e17
 the fingerprints, the worked examples and threshold table in v3, the key moment and the drawings' bytes; `sha256sum -c
 MANIFEST.txt` in `letter/` checks the files.
 
+#### Copying CURBy-Q for v3 (`copy_curbyq.py`)
+
+v3 counts a CURBy-Q header only if the project's copy proves, offline, that it is the day's first randomness pulse
+(section 5). [twine_verify.py](twine_verify.py) checks a Twine pulse with the standard library alone: its CID is
+recomputed from the DAG-CBOR encoding of the whole pulse (sha3-512), and its RS256 signature is checked against the
+key in the CURBy-Q chain record. [copy_curbyq.py](copy_curbyq.py) builds the copy:
+
+```
+python copy_curbyq.py fetch                          # every pulse, raw, into curbyq_raw/ (about 300 MB; resumable)
+python copy_curbyq.py runs                           # verify the whole chain, write curbyq_runs.json
+python copy_curbyq.py verify curbyq_runs.json --compare curbyq.jsonl   # offline check, and against run 2's headers
+```
+
+`runs` checks every pulse's CID and signature, that indices run 0, 1, 2, ... with no gap, and that each pulse's
+`links[0]` is the CID of the pulse before. It then keeps, for each day with a header, the run from the last pulse
+dated before the day to the day's first randomness pulse, plus that round's signed request pulse (its `nBitsOut`
+decides whether a dropped leading zero byte is restored, as CURBY_NOTE_v1_A.txt says). `curbyq_raw/` is not committed;
+keep it, as it may be the only full copy of the chain outside CURBy's servers. `python -m pytest -q test_curbyq_copy.py`
+tests both tools on six real pulses and rounds (`testdata/curbyq/`), on chains signed with a throwaway test key,
+with tampered pulses and runs, and against a local stand-in for the API.
+
 ### Forward batches (from 3 Dec 2026)
 
 [SCHEDULE_v2.txt](SCHEDULE_v2.txt) (SHA-256 `766dc6c2517cf49cd0ea24ba69a1b199d5e87673901d047a56660f8705eae6c1`) fixes how later days are scored under v2, so that any

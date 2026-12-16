@@ -3,3 +3,4 @@ __pycache__/
 .pytest_cache/
 capsule.json
 capsule/logs/hardware/rehearsal/
+capsule/curbyq_raw/
