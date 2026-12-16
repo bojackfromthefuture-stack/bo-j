@@ -76,10 +76,10 @@ def test_real_links(chain):
 def test_real_day_run(tmp_path):
     raw = tmp_path / "raw"
     raw.mkdir()
-    (raw / "chain.json").write_text((DATA / "chain.json").read_text())
-    with open(raw / "rounds.jsonl", "w") as f:
+    (raw / "chain.json").write_text((DATA / "chain.json").read_text(encoding="utf-8"), encoding="utf-8")
+    with open(raw / "rounds.jsonl", "w", encoding="utf-8") as f:
         for n, name in [(0, "round0.json"), (1, "round1.json")]:
-            f.write(json.dumps({"round": n, "body": (DATA / name).read_text()}) + "\n")
+            f.write(json.dumps({"round": n, "body": (DATA / name).read_text(encoding="utf-8")}) + "\n")
     runs = cc.build_runs(load("chain.json"), cc.load_pulses(str(raw)))
     assert [(d, [p["data"]["content"]["index"] for p in ps]) for d, ps, _ in runs] == [("2023-10-26", [0, 1, 2])]
     out = tmp_path / "runs.json"
@@ -325,9 +325,9 @@ def test_index_zero_dated_before_day(tmp_path):
 
 def doc_with(three_days, tmp_path, edit):
     path = three_days.write(tmp_path)
-    doc = json.loads(path.read_text())
+    doc = json.loads(path.read_text(encoding="utf-8"))
     edit(doc)
-    path.write_text(json.dumps(doc))
+    path.write_text(json.dumps(doc), encoding="utf-8")
     return path
 
 
@@ -423,7 +423,7 @@ def test_fetch_resumes_and_fills_gaps(three_days, tmp_path):
     raw = str(tmp_path / "raw")
     try:
         cc.main(["fetch", "--raw", raw, "--base-url", base, "--chain", c.cid, "--last", "2", "--workers", "2"])
-        with open(tmp_path / "raw" / "rounds.jsonl", "a") as f:
+        with open(tmp_path / "raw" / "rounds.jsonl", "a", encoding="utf-8") as f:
             f.write('{"round":3,"body":"[{\\"ci')                  # as if stopped mid-write
         n_first = len(hits)
         cc.main(["fetch", "--raw", raw, "--base-url", base, "--chain", c.cid, "--workers", "2"])
@@ -444,7 +444,7 @@ def test_compare_with_run2(three_days, tmp_path, capsys):
     run2 = tmp_path / "curbyq.jsonl"
 
     def write(rows):
-        run2.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        run2.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
 
     rows = []
     for d, ps, _ in runs:
