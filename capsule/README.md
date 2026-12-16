@@ -100,6 +100,37 @@ its own SHA-256, `LETTER = 367918c233d67de3951bb4861a9e0a0e888cab486b46b1fab6e17
 the fingerprints, the worked examples and threshold table in v3, the key moment and the drawings' bytes; `sha256sum -c
 MANIFEST.txt` in `letter/` checks the files.
 
+#### Copying CURBy-Q for v3 (`copy_curbyq.py`)
+
+v3 counts a CURBy-Q header only if the project's copy proves, offline, that it is the day's first randomness pulse
+(section 5). [twine_verify.py](twine_verify.py) checks a Twine pulse with the standard library alone: its CID is
+recomputed from the DAG-CBOR encoding of the whole pulse (sha3-512), and its RS256 signature is checked against the
+key in the CURBy-Q chain record. [copy_curbyq.py](copy_curbyq.py) builds the copy:
+
+```
+python copy_curbyq.py fetch                          # every pulse, raw, into curbyq_raw/ (about 300 MB)
+python copy_curbyq.py runs                           # verify the whole chain, write curbyq_runs.json
+python copy_curbyq.py verify curbyq_runs.json --compare curbyq.jsonl   # offline check, and against run 2's headers
+```
+
+`fetch` can be stopped with Ctrl-C and run again; it goes on where it stopped. It stops by itself after 20 failed
+rounds in a row, waits as the API asks (`Retry-After`), asks again for rounds that came back empty, and fills any
+missing pulse one by one. It ends with an error unless every pulse up to the end of the chain is saved; that end is
+taken from the API's latest round and never lowered by a later answer (`curbyq_raw/latest.json`).
+`runs` checks every pulse's CID and signature, that indices run 0, 1, 2, ... with no gap, and that each pulse's
+`links[0]` is the CID of the pulse before. It then keeps, for each day with a header, the run from the last pulse
+dated before the day to the day's first randomness pulse, plus that round's signed request pulse (its `nBitsOut`
+decides whether a dropped leading zero byte is restored, as CURBY_NOTE_v1_A.txt says). That each round number has
+one request pulse is checked by `runs` over the whole chain; `verify` sees only the runs file, so it also requires
+the request to be the run's own pulse whenever the run holds it. When the request lies before the run (a round
+that began the day before), the entry's `lead` holds the pulses between them, linked, so `verify` can check that no
+other request of that round number lies in between. `--compare` expects one difference, recorded in
+CURBY_NOTE_v1_B.txt: run 2 started at round 1, so its 2023-10-26 header is index 5, where the day's first randomness
+pulse is index 2; any other difference stops it. `curbyq_raw/` is not committed;
+keep it, as it may be the only full copy of the chain outside CURBy's servers. `python -m pytest -q test_curbyq_copy.py`
+tests both tools on 11 real pulses in six API answers (`testdata/curbyq/`), on chains signed with a throwaway test
+key, with tampered pulses and runs, and against a local stand-in for the API (outages, bad answers, Ctrl-C).
+
 ### Forward batches (from 3 Dec 2026)
 
 [SCHEDULE_v2.txt](SCHEDULE_v2.txt) (SHA-256 `766dc6c2517cf49cd0ea24ba69a1b199d5e87673901d047a56660f8705eae6c1`) fixes how later days are scored under v2, so that any
