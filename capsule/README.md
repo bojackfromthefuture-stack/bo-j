@@ -136,23 +136,34 @@ key, with tampered pulses and runs, and against a local stand-in for the API (ou
 [nist_verify.py](nist_verify.py) checks a NIST Beacon 2.0 pulse with the standard library alone: the certificate's
 SHA-512 over its DER encoding must equal the pulse's certificateId, the RSA signature (PKCS#1 v1.5, SHA-512) must
 verify over the signed fields, and outputValue must equal SHA-512 of the signed fields followed by the signature.
+That is the format NIST's beacon signs and serves. It differs from the 2019 draft NISTIR 8213 in three ways;
+[NIST_NOTE_v1.txt](NIST_NOTE_v1.txt) records them and how v3's "as NIST specifies for Beacon 2.0" is read.
 [copy_nist.py](copy_nist.py) builds the copy:
 
 ```
 python copy_nist.py fetch                            # each day's header and the pulse before it, into nist_raw/
 python copy_nist.py days                             # verify everything, write nist_days.json and nist_certs.txt
-python copy_nist.py verify nist_days.json --compare nist_daily.jsonl   # offline check, and against run 4
+python copy_nist.py verify nist_days.json --certs nist_certs.txt --compare nist_daily.jsonl
 ```
 
 For each UTC day, `fetch` asks for the pulse at 00:00 (as CONVENTION_v2.txt section 2 does), then the pulse its
-"previous" value names. If that one is also dated on the day, it walks back to the day's first pulse. Days with no
-pulse have no header. It fetches each certificate the pulses name once, one request at a time, 0.2 s apart (about
-3,100 days, so roughly 25 minutes). It can be stopped with Ctrl-C and run again, and stops after 20 failed requests
-in a row. `days` verifies every pulse and writes, for each day with a header, the header pulse and the pulse before
-it (none for pulse 1 of chain 1, the first pulse of Beacon 2.0). `nist_certs.txt` lists the certificates for
-`copies/CERTS.txt`, and `verify --certs CERTS.txt` also requires each certificate to be listed there.
-`python -m pytest -q test_nist_copy.py` tests both tools on real pulses and certificates (`testdata/nist/`), and on
-synthetic beacons signed with a throwaway key and served by a local stand-in.
+"previous" value names. If that one is also dated on the day, it walks back to the day's first pulse. A day whose
+00:00 answer is dated after it has no header; a 404 is retried on the next run instead. It fetches each
+certificate the pulses name once, one request at a time, 0.2 s apart (about 3,100 days, so roughly 25 minutes).
+It can be stopped with Ctrl-C and run again, and stops after 20 failed requests in a row.
+
+`days` verifies every pulse and writes, for each day with a header, the header pulse and the pulse before it
+(none for pulse 1 of chain 1, the first pulse of Beacon 2.0). Every day saved without a header must be proven
+empty: the next day with a header has a "before" pulse dated before it. Every day in the range must have been
+fetched. `days` lists every problem it finds and then writes nothing; `--skip-day DAY=REASON` leaves a day out,
+and the days file records it. `nist_certs.txt` is the certificate list: one id (the certificate's SHA-512, in
+either case) per line, optionally followed by text, with `#` for comments. v3 trusts only the certificates listed
+in `copies/CERTS.txt` in the snapshot, so `verify` needs a list: `copies/CERTS.txt` by default, another with
+`--certs`, or `--no-certs` for a self-check that is not the v3 check.
+
+`python -m pytest -q test_nist_copy.py` tests both tools on 12 real pulses and the six certificates NIST has used
+(`testdata/nist/`, saved on Windows as downloaded, so with CRLF line ends, which neither JSON nor PEM depends on),
+and on synthetic beacons signed with a throwaway key and served by a local stand-in.
 
 ### Forward batches (from 3 Dec 2026)
 

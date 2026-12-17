@@ -14,3 +14,4 @@ capsule/CURBY_NOTE_v1_B.txt -text
 capsule/timestamps/*.ots binary
 capsule/testdata/curbyq/* -text
 capsule/testdata/nist/* -text
+capsule/NIST_NOTE_v1.txt -text

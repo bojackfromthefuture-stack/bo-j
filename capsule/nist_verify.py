@@ -4,7 +4,8 @@ requires: a pulse's signature verifies against a certificate whose SHA-512, over
 certificateId (and is listed in capsule/copies/CERTS.txt), and its outputValue is SHA-512 of the signed fields
 followed by the signature, as NIST specifies for Beacon 2.0 (cipherSuite 0: SHA-512, RSA PKCS#1 v1.5). The signature
 is RSASSA-PKCS1-v1_5 with SHA-512 over the signed fields; outputValue = SHA-512(signed fields || signature bytes),
-the signature appended as is, with no length prefix.
+the signature appended as is, with no length prefix. This is the format NIST's beacon signs and serves; it differs
+from the 2019 draft NISTIR 8213 in three ways, recorded in NIST_NOTE_v1.txt.
 
 The signed fields are serialized in order, each string or byte value as a 4-byte big-endian length then its bytes
 (strings in UTF-8, byte values from their hex), cipherSuite, period and the status codes as 4-byte big-endian

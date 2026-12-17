@@ -8,7 +8,8 @@ NIST part of the copies that CONVENTION_v3.txt section 5 requires. Standard libr
   python copy_nist.py verify nist_days.json --compare nist_daily.jsonl    # and against run 4's headers
 
 For each UTC day D from 2018-07-23 to yesterday, fetch asks the beacon for the pulse at D 00:00:00 UTC (the pulse
-then, or the next one; CONVENTION_v2.txt section 2). If it is dated on D, it then fetches the pulse its "previous"
+then, or the next one; CONVENTION_v2.txt section 2). A 404 is retried on a later run: for a past day the beacon
+always has a later pulse. If the answer is dated on D, it then fetches the pulse its "previous"
 value names. If that pulse is also dated on D, the first answer was not the day's first pulse, and fetch walks back
 until it reaches the last pulse dated before D (at most 30 steps). A day whose 00:00 answer is dated after D has no
 header. Each certificate named by a saved pulse is fetched once; its SHA-512 over its DER encoding must equal the
@@ -17,7 +18,11 @@ certificateId. One request at a time, 0.2 s apart; it can be stopped (Ctrl-C) an
 
 days verifies every saved pulse (signature against its certificate, outputValue) and writes, for each day with a
 header, the header pulse and the pulse whose outputValue is its "previous" value, dated before D (none for pulse 1
-of chain 1, the first pulse of Beacon 2.0). It also writes nist_certs.txt, the certificate list for CERTS.txt.
+of chain 1, the first pulse of Beacon 2.0). It also writes nist_certs.txt, the certificate list for CERTS.txt. Each
+day saved without a header must be proven empty: the next day with a header has a "before" pulse dated before it.
+days reports every problem it finds and writes nothing if there is one; --skip-day leaves a day out, and the days
+file records it. verify needs the certificate list (copies/CERTS.txt by default) unless --no-certs is given.
+The signing format is NIST's deployed one, which differs from the 2019 draft NISTIR 8213: see NIST_NOTE_v1.txt.
 """
 import argparse
 import datetime as dt
@@ -159,16 +164,21 @@ def fetch_day(s, day):
     """{"day", "header", "before"} for a day with a header, {"day", "noHeader", "returned"} otherwise."""
     d = day.isoformat()
     h = s.pulse(f"/pulse/time/{day_ms(day)}", f"{d} 00:00")
-    if h is None or day_of(h) > d:
-        return {"day": d, "noHeader": True, "returned": h and h["timeStamp"]}
+    if h is None:                               # a later pulse always exists for a past day: retry later
+        s.fail()
+        raise Failed(f"{d}: the beacon answered 404 for 00:00")
+    if day_of(h) > d:
+        return {"day": d, "noHeader": True, "returned": h["timeStamp"]}
     if day_of(h) < d:
         raise Failed(f"{d}: the 00:00 answer is dated {h['timeStamp']}, before the day")
     for _ in range(MAX_WALK_BACK):
         if is_genesis(h):
             return {"day": d, "header": h, "before": None}
         c, i, value = previous_of(h)
-        if c is None:
-            raise Failed(f"{d}: pulse {h['chainIndex']}/{h['pulseIndex']} names no previous pulse")
+        if c is None:                           # an unusual URI: the pulse before in the same chain, if it fits
+            if h["pulseIndex"] <= 1:
+                raise Failed(f"{d}: pulse {h['chainIndex']}/{h['pulseIndex']} names no previous pulse")
+            c, i = h["chainIndex"], h["pulseIndex"] - 1
         b = s.pulse(f"/chain/{c}/pulse/{i}", f"{d} previous {c}/{i}")
         if b is None or b["outputValue"].lower() != value:
             raise Failed(f"{d}: pulse {c}/{i} is not the one pulse {h['chainIndex']}/{h['pulseIndex']} names")
@@ -318,29 +328,74 @@ def keys_from(certs, listed=None):
     return keys
 
 
+CERT_LINE = re.compile(r"([0-9A-Fa-f]{128})(?:[ \t]+.*)?", re.ASCII)
+
+
 def read_certs_list(path):
-    """The certificate ids in a CERTS.txt-style file: the first 128-hex word of each line that has one."""
+    """The certificate ids in a CERTS.txt file: each line is an id (128 hex digits, either case), optionally
+    followed by spaces and free text; blank lines and lines starting with # are ignored; any other line is an
+    error, so that a mistyped id is never silently dropped."""
     ids = set()
     with open(path, encoding="utf-8") as f:
-        for line in f:
-            m = re.match(r"\s*([0-9a-f]{128})\b", line, re.ASCII)
-            if m:
-                ids.add(m.group(1))
+        for n, line in enumerate(f, 1):
+            line = line.rstrip("\r\n")
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            m = CERT_LINE.fullmatch(line)
+            if not m:
+                raise nv.Invalid(f"{path} line {n} is not an id followed by optional text")
+            ids.add(m.group(1).lower())
     return ids
+
+
+def prove_no_header_days(days, entries):
+    """Each day saved without a header must be proven empty: the next day with a header has a "before" pulse (the
+    last pulse before its header, signed by NIST) dated before that day. Returns (problems, unproven days)."""
+    problems, unproven, i = [], [], 0
+    by_day = {e["day"]: e for e in entries}
+    header_days = sorted(by_day)
+    for d in sorted(x for x, r in days.items() if r.get("noHeader")):
+        while i < len(header_days) and header_days[i] <= d:
+            i += 1
+        if i == len(header_days):
+            unproven.append(d)
+            continue
+        b = by_day[header_days[i]]["before"]
+        if b is None or day_of(b) >= d:
+            problems.append(f"{d}: saved as having no header, but the beacon has pulse "
+                            f"{b and (b['chainIndex'], b['pulseIndex'])} dated {b and b['timeStamp']}; delete the "
+                            f"day's line from days.jsonl and fetch again")
+    return problems, unproven
 
 
 def cmd_days(a):
     days = saved(os.path.join(a.raw, "days.jsonl"), "day")
     certs = {cid: r["pem"] for cid, r in saved(os.path.join(a.raw, "certs.jsonl"), "certificateId").items()}
+    if not days:
+        sys.exit("no days saved; run fetch first")
     keys = keys_from(certs)
-    entries, used, none = [], set(), 0
+    skip = dict(x.split("=", 1) if "=" in x else (x, "") for x in (a.skip_day or []))
+    problems, entries, used, none = [], [], set(), 0
+    first, last = min(days), max(days)
+    span = (dt.date.fromisoformat(last) - dt.date.fromisoformat(first)).days + 1
+    missing = [d for d in (dt.date.fromisoformat(first) + dt.timedelta(n) for n in range(span))
+               if d.isoformat() not in days]
+    if missing:
+        problems.append(f"{len(missing)} days between {first} and {last} were never fetched (first {missing[0]}); "
+                        f"run fetch again")
     for d in sorted(days):
         rec = days[d]
         if rec.get("noHeader"):
             none += 1
             continue
+        if d in skip:
+            continue
         entry = {"day": d, "header": rec["header"], "before": rec["before"]}
-        check_day(entry, keys)
+        try:
+            check_day(entry, keys)
+        except nv.Invalid as e:
+            problems.append(str(e))
+            continue
         for p in (rec["header"], rec["before"]):
             if p:
                 used.add(p["certificateId"].lower())
@@ -349,22 +404,39 @@ def cmd_days(a):
     for e in entries:                      # the same pulse cannot head two days; headers are in time order
         key = (e["header"]["chainIndex"], e["header"]["pulseIndex"])
         if prev is not None and not key > prev:
-            raise nv.Invalid(f"{e['day']}: header pulse {key} does not come after the previous day's {prev}")
+            problems.append(f"{e['day']}: header pulse {key} does not come after the previous day's {prev}")
         prev = key
+    more, unproven = prove_no_header_days(days, entries)
+    problems += more
+    unknown = sorted(set(skip) - {d for d, r in days.items() if not r.get("noHeader")})
+    if unknown:
+        problems.append(f"--skip-day names days that have no saved header: {', '.join(unknown)}")
+    if problems:
+        for p in problems[:50]:
+            print(f"  {p}")
+        sys.exit(f"INVALID: {len(problems)} problems (listed above); nothing was written")
+    if not entries:
+        sys.exit("no day with a header; nothing was written")
+    if unproven:
+        print(f"note: {len(unproven)} days after {entries[-1]['day']} have no header yet and cannot be proven empty "
+              f"until a later day has one: {', '.join(unproven[:5])}{' ...' if len(unproven) > 5 else ''}")
     made = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    doc = {"format": FORMAT, "made_utc": made, "source": BASE_URL,
-           "certificates": {cid: certs[cid] for cid in sorted(used)}, "days": entries}
+    head = {"format": FORMAT, "made_utc": made, "source": BASE_URL,
+            "skipped_days": [{"day": d, "reason": skip[d]} for d in sorted(skip)],
+            "certificates": {cid: certs[cid] for cid in sorted(used)}}
     with open(a.out, "w", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps({k: v for k, v in doc.items() if k != "days"}, separators=(",", ":"))[:-1]
-                + ',\n"days":[\n' + ",\n".join(json.dumps(e, separators=(",", ":")) for e in entries) + "\n]}\n")
+        f.write(json.dumps(head, separators=(",", ":"))[:-1] + ',\n"days":[\n'
+                + ",\n".join(json.dumps(e, separators=(",", ":")) for e in entries) + "\n]}\n")
     with open(a.certs_out, "w", encoding="utf-8", newline="\n") as f:
+        f.write("# NIST Beacon 2.0 signing certificates: SHA-512 of each certificate's DER encoding (its certificateId),\n"
+                "# then free text. Lines starting with # are comments.\n")
         for cid in sorted(used):
-            f.write(f"{cid}  NIST Beacon 2.0 signing certificate, fetched from {BASE_URL}/certificate/{cid[:16]}... "
-                    f"on {made[:10]}\n")
-    print(f"{len(entries)} days with a header and {none} without, {entries[0]['day']} to {entries[-1]['day']}; "
-          f"{len(used)} certificates -> {a.out}, {a.certs_out}")
-    check_days_file(a.out, quiet=True)
-    print("re-read and verified offline: OK")
+            f.write(f"{cid}  fetched from {BASE_URL}/certificate/<id> on {made[:10]}\n")
+    print(f"{len(entries)} days with a header and {none} without (each proven empty"
+          f"{'' if not unproven else ', but the last ' + str(len(unproven))}), {entries[0]['day']} to "
+          f"{entries[-1]['day']}; {len(skip)} skipped; {len(used)} certificates -> {a.out}, {a.certs_out}")
+    check_days_file(a.out, read_certs_list(a.certs_out), quiet=True)
+    print(f"re-read and verified offline against {a.certs_out}: OK")
 
 
 # ---- verify ----
@@ -423,8 +495,20 @@ def compare_run4(days_path, headers, run4_path):
     return not bad
 
 
+DEFAULT_CERTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "copies", "CERTS.txt")
+
+
 def cmd_verify(a):
-    listed = read_certs_list(a.certs) if a.certs else None
+    if a.no_certs:
+        listed = None
+        print("certificates NOT checked against CERTS.txt: this is a self-check, not the v3 check")
+    else:
+        path = a.certs or DEFAULT_CERTS
+        if not os.path.exists(path):
+            sys.exit(f"no certificate list at {path}: give --certs CERTS.txt (v3 trusts only certificates listed "
+                     f"there), or --no-certs for a self-check")
+        listed = read_certs_list(path)
+        print(f"certificates checked against {path} ({len(listed)} listed)")
     headers = check_days_file(a.file, listed)
     if a.headers:
         for d, h in sorted(headers.items()):
@@ -446,9 +530,14 @@ def main(argv=None):
     d.add_argument("--raw", default="nist_raw")
     d.add_argument("--out", default="nist_days.json")
     d.add_argument("--certs-out", default="nist_certs.txt")
+    d.add_argument("--skip-day", action="append", metavar="DAY[=REASON]", help="leave a day out (repeatable); "
+                   "recorded in the days file")
     v = sub.add_parser("verify")
     v.add_argument("file")
-    v.add_argument("--certs", metavar="CERTS_TXT", help="also require each certificate to be listed there")
+    v.add_argument("--certs", metavar="CERTS_TXT", help="the certificate list (default: copies/CERTS.txt next to "
+                   "this tool); every certificate must be listed there")
+    v.add_argument("--no-certs", action="store_true", help="self-check only: do not check certificates against a "
+                   "list (not the v3 check)")
     v.add_argument("--headers", action="store_true", help="print each day's 16-bit header")
     v.add_argument("--compare", metavar="NIST_DAILY_JSONL", help="also compare with run 4's nist_daily.jsonl")
     a = ap.parse_args(argv)

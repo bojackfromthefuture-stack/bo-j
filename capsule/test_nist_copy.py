@@ -461,7 +461,7 @@ def test_certificate_not_in_certs_txt_refused(built, tmp_path):
 def test_cli_malformed_says_invalid(built, tmp_path):
     path, _ = edited(built, tmp_path, lambda d, b: d["days"][0].__setitem__("header", 7))
     with pytest.raises(SystemExit) as e:
-        cn.main(["verify", path])
+        cn.main(["verify", path, "--no-certs"])
     assert str(e.value.code).startswith("INVALID")
 
 
@@ -533,7 +533,8 @@ def test_every_sample_pulse_and_certificate(keys):
 def real_api_hook(path):
     """NIST's real answers, byte for byte, for the four sample days."""
     files = {"/pulse/time/1532390400000": "day_2018-07-24.json", "/chain/1/pulse/274": "day_2018-07-24_before.json",
-             "/pulse/time/1609459200000": "day_2021-01-01.json", "/pulse/time/1609718400000": "day_2021-01-01.json",
+             "/pulse/time/1609459200000": "day_2021-01-01.json", "/pulse/time/1609545600000": "day_2021-01-01.json",
+             "/pulse/time/1609632000000": "day_2021-01-01.json", "/pulse/time/1609718400000": "day_2021-01-01.json",
              "/chain/1/pulse/1191049": "day_2021-01-01_before.json",
              "/pulse/time/1718236800000": "day_2024-06-13.json", "/chain/2/pulse/851393": "day_2024-06-13_before.json"}
     if path in files:
@@ -546,17 +547,172 @@ def real_api_hook(path):
 
 
 def test_real_answers_end_to_end(tmp_path, fast):
+    """NIST's real answers: the outage of 2020-12-31 09:01 to 2021-01-04 18:03 leaves 1-3 Jan without a header,
+    each proven empty by 4 Jan's pulse before, dated 31 Dec; and two midnight headers."""
     api = StandIn(None, real_api_hook)
-    raw = tmp_path / "raw"
+    got = {}
     try:
-        for d in ("2018-07-24", "2021-01-01", "2021-01-04", "2024-06-13"):
-            cn.main(["fetch", "--raw", str(raw), "--base-url", api.url, "--delay", "0", "--first", d, "--last", d])
+        for first, last in (("2021-01-01", "2021-01-04"), ("2018-07-24", "2018-07-24"), ("2024-06-13", "2024-06-13")):
+            raw = tmp_path / first
+            cn.main(["fetch", "--raw", str(raw), "--base-url", api.url, "--delay", "0", "--first", first,
+                     "--last", last])
+            out, certs = raw / "days.json", raw / "certs.txt"
+            cn.main(["days", "--raw", str(raw), "--out", str(out), "--certs-out", str(certs)])
+            cn.main(["verify", str(out), "--certs", str(certs)])
+            got.update(cn.check_days_file(str(out), cn.read_certs_list(str(certs))))
+            if first == "2021-01-01":
+                saved = cn.saved(str(raw / "days.jsonl"), "day")
+                assert [d for d in sorted(saved) if saved[d].get("noHeader")] == ["2021-01-01", "2021-01-02",
+                                                                                     "2021-01-03"]
+                assert saved["2021-01-02"]["returned"] == "2021-01-04T18:03:00.000Z"
     finally:
         api.close()
-    saved = cn.saved(str(raw / "days.jsonl"), "day")
-    assert saved["2021-01-01"] == {"day": "2021-01-01", "noHeader": True, "returned": "2021-01-04T18:03:00.000Z"}
-    out, certs = tmp_path / "days.json", tmp_path / "certs.txt"
-    cn.main(["days", "--raw", str(raw), "--out", str(out), "--certs-out", str(certs)])
-    headers = cn.check_days_file(str(out), cn.read_certs_list(str(certs)))
-    assert headers == {"2018-07-24": "87ba", "2021-01-04": "4381", "2024-06-13": "a10f"}
-    assert len(json.loads(out.read_text(encoding="utf-8"))["certificates"]) == 3
+    assert got == {"2018-07-24": "87ba", "2021-01-04": "4381", "2024-06-13": "a10f"}
+
+
+# ---- audit of f09603b ----
+def test_verify_needs_a_certificate_list(built, tmp_path, monkeypatch):
+    """M1: a days file signed with a forger's own certificate passes only a self-check, never the v3 check."""
+    forger = FakeBeacon(20)
+    forger.emit("2024-06-12T23:59:00.000Z")
+    forger.emit("2024-06-13T00:00:00.000Z")
+    doc = {"format": cn.FORMAT, "made_utc": "x", "source": "x", "certificates": {forger.cid: forger.pem},
+           "days": [{"day": "2024-06-13", "header": forger.pulses[1], "before": forger.pulses[0]}]}
+    path = tmp_path / "forged.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    monkeypatch.setattr(cn, "DEFAULT_CERTS", str(tmp_path / "copies" / "CERTS.txt"))
+    with pytest.raises(SystemExit, match="no certificate list"):
+        cn.main(["verify", str(path)])                                   # no list: refuses to run
+    real_list = tmp_path / "CERTS.txt"
+    real_list.write_text("".join(f"{nv.load_certificate(p.read_text(encoding='ascii'))[0]}  NIST\n"
+                                 for p in DATA.glob("cert_*.pem")), encoding="utf-8")
+    with pytest.raises(SystemExit, match="not listed"):
+        cn.main(["verify", str(path), "--certs", str(real_list)])
+    (tmp_path / "copies").mkdir()
+    (tmp_path / "copies" / "CERTS.txt").write_text(real_list.read_text(encoding="utf-8"), encoding="utf-8")
+    with pytest.raises(SystemExit, match="not listed"):
+        cn.main(["verify", str(path)])                                   # the default list is used
+    cn.main(["verify", str(path), "--no-certs"])                         # only an explicit self-check passes
+
+
+@pytest.mark.parametrize("hook_for,match", [
+    (lambda b: {"/pulse/time/1532390400000": [(404, b"not found")]}, "skipped for now"),       # transient 404
+])
+def test_transient_404_is_retried_not_saved_as_no_header(tmp_path, fast, capsys, hook_for, match):
+    """M2: a 404 for a past day fails the run and is asked again, instead of losing the day."""
+    b = genesis_beacon(21)
+    queue = hook_for(b)
+    api = StandIn(b, lambda p: queue[p].pop(0) if queue.get(p) else None)
+    try:
+        with pytest.raises(SystemExit, match="could not be fetched"):
+            cn.main(["fetch", "--raw", str(tmp_path / "raw"), "--base-url", api.url, "--delay", "0",
+                     "--first", "2018-07-23", "--last", "2018-07-28"])
+        assert "2018-07-24" not in cn.saved(str(tmp_path / "raw" / "days.jsonl"), "day")
+        _, out, _ = run(api, tmp_path)
+    finally:
+        api.close()
+    assert "2018-07-24" in cn.check_days_file(str(out))
+
+
+def test_wrong_later_answer_is_caught_by_days(tmp_path, fast, capsys):
+    """M2: a day saved as empty although it had a pulse is caught by `days`, which writes nothing."""
+    b = genesis_beacon(22)
+    api = StandIn(b, lambda p: (200, {"pulse": b.pulses[5]}) if p == "/pulse/time/1532476800000" else None)
+    raw = tmp_path / "raw"
+    try:
+        cn.main(["fetch", "--raw", str(raw), "--base-url", api.url, "--delay", "0", "--first", "2018-07-23",
+                 "--last", "2018-07-28"])
+    finally:
+        api.close()
+    assert cn.saved(str(raw / "days.jsonl"), "day")["2018-07-25"]["noHeader"]
+    with pytest.raises(SystemExit, match="problems"):
+        cn.main(["days", "--raw", str(raw), "--out", str(tmp_path / "d.json"), "--certs-out", str(tmp_path / "c.txt")])
+    assert "2018-07-25: saved as having no header, but the beacon has pulse" in capsys.readouterr().out
+    assert not (tmp_path / "d.json").exists()
+
+
+def test_unfetched_days_and_all_problems_reported(tmp_path, fast, capsys):
+    """L3: days lists every problem, not just the first, and writes nothing."""
+    b = genesis_beacon(23)
+    api = StandIn(b)
+    raw = tmp_path / "raw"
+    try:
+        cn.main(["fetch", "--raw", str(raw), "--base-url", api.url, "--delay", "0", "--first", "2018-07-23",
+                 "--last", "2018-07-28"])
+    finally:
+        api.close()
+    lines = (raw / "days.jsonl").read_text(encoding="utf-8").splitlines()
+    recs = [json.loads(x) for x in lines]
+    recs = [r for r in recs if r["day"] != "2018-07-25"]                 # a day never fetched
+    for r in recs:
+        if r["day"] in ("2018-07-24", "2018-07-28"):
+            r["header"]["statusCode"] += 1                               # two broken signatures
+    (raw / "days.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs), encoding="utf-8")
+    with pytest.raises(SystemExit, match="3 problems"):
+        cn.main(["days", "--raw", str(raw), "--out", str(tmp_path / "d.json"), "--certs-out", str(tmp_path / "c.txt")])
+    out = capsys.readouterr().out
+    assert "never fetched" in out and out.count("bad signature") == 2
+
+
+def test_skip_day_is_recorded(tmp_path, fast, capsys):
+    b = genesis_beacon(24)
+    api = StandIn(b)
+    raw = tmp_path / "raw"
+    try:
+        cn.main(["fetch", "--raw", str(raw), "--base-url", api.url, "--delay", "0", "--first", "2018-07-23",
+                 "--last", "2018-07-28"])
+    finally:
+        api.close()
+    out = tmp_path / "d.json"
+    cn.main(["days", "--raw", str(raw), "--out", str(out), "--certs-out", str(tmp_path / "c.txt"),
+             "--skip-day", "2018-07-24=test reason"])
+    doc = json.loads(out.read_text(encoding="utf-8"))
+    assert doc["skipped_days"] == [{"day": "2018-07-24", "reason": "test reason"}]
+    assert "2018-07-24" not in {e["day"] for e in doc["days"]}
+    capsys.readouterr()
+    with pytest.raises(SystemExit, match="1 problems"):
+        cn.main(["days", "--raw", str(raw), "--out", str(out), "--certs-out", str(tmp_path / "c.txt"),
+                 "--skip-day", "2018-07-26"])
+    assert "--skip-day names days that have no saved header: 2018-07-26" in capsys.readouterr().out
+
+
+def test_previous_uri_fallback(tmp_path, fast):
+    """L2: a pulse whose previous URI is unusual is still proven, by the pulse before it in the same chain."""
+    b = genesis_beacon(25)
+    p = b.pulses[2]                                                     # 2018-07-24 00:00, pulse 1/3
+    for lv in p["listValues"]:
+        lv["uri"] = "http://elsewhere.example/1/2"                      # not signed
+    api = StandIn(b)
+    try:
+        _, out, _ = run(api, tmp_path)
+    finally:
+        api.close()
+    assert "2018-07-24" in cn.check_days_file(str(out))
+
+
+def test_certs_txt_format(tmp_path):
+    """L1: ids in either case; comments; any other line is an error."""
+    cid = "AB" * 64
+    path = tmp_path / "CERTS.txt"
+    path.write_text(f"# comment\n\n{cid}  NIST, fetched 2026-12-17\n{cid.lower()}\n", encoding="utf-8")
+    assert cn.read_certs_list(str(path)) == {cid.lower()}
+    for bad in (f"{cid}x\n", f"  {cid}\n", "REVOKED " + cid + "\n", cid[:-1] + "\n"):
+        path.write_text(bad, encoding="utf-8")
+        with pytest.raises(nv.Invalid, match="line 1"):
+            cn.read_certs_list(str(path))
+
+
+def test_no_header_days_at_the_end_are_noted(tmp_path, fast, capsys):
+    b = FakeBeacon(26)
+    b.emit("2018-07-23T19:26:00.000Z")
+    b.emit("2018-07-23T20:00:00.000Z")
+    b.emit("2018-07-26T09:00:00.000Z")
+    api = StandIn(b)
+    raw = tmp_path / "raw"
+    try:
+        cn.main(["fetch", "--raw", str(raw), "--base-url", api.url, "--delay", "0", "--first", "2018-07-23",
+                 "--last", "2018-07-25"])
+    finally:
+        api.close()
+    cn.main(["days", "--raw", str(raw), "--out", str(tmp_path / "d.json"), "--certs-out", str(tmp_path / "c.txt")])
+    assert "2 days after 2018-07-23 have no header yet" in capsys.readouterr().out
