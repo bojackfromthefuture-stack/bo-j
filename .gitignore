@@ -4,3 +4,4 @@ __pycache__/
 capsule.json
 capsule/logs/hardware/rehearsal/
 capsule/curbyq_raw/
+capsule/nist_raw/

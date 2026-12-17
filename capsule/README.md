@@ -131,6 +131,58 @@ keep it, as it may be the only full copy of the chain outside CURBy's servers. `
 tests both tools on 11 real pulses in six API answers (`testdata/curbyq/`), on chains signed with a throwaway test
 key, with tampered pulses and runs, and against a local stand-in for the API (outages, bad answers, Ctrl-C).
 
+#### Copying NIST for v3 (`copy_nist.py`)
+
+[nist_verify.py](nist_verify.py) checks a NIST Beacon 2.0 pulse with the standard library alone: the certificate's
+SHA-512 over its DER encoding must equal the pulse's certificateId, the RSA signature (PKCS#1 v1.5, SHA-512) must
+verify over the signed fields, and outputValue must equal SHA-512 of the signed fields followed by the signature.
+That is the format NIST's beacon signs and serves. It differs from the 2019 draft NISTIR 8213 in three ways;
+[NIST_NOTE_v1.txt](NIST_NOTE_v1.txt) records them and how v3's "as NIST specifies for Beacon 2.0" is read.
+[copy_nist.py](copy_nist.py) builds the copy:
+
+```
+python copy_nist.py fetch                            # each day's header and the pulse before it, into nist_raw/
+python copy_nist.py days                             # verify everything, write nist_days.json and nist_certs.txt
+python copy_nist.py verify nist_days.json --certs nist_certs.txt --compare nist_daily.jsonl
+```
+
+For each UTC day, `fetch` asks for the pulse at 00:00 (as CONVENTION_v2.txt section 2 does), then walks back
+through the pulses that each "previous" value names until it reaches one dated before the day. Each day is then
+held as a proof made of pulses NIST signed. A day with a header holds its first pulse and the pulse before it. A
+day with no pulse holds the first pulse after it and the pulse before that one, dated before the day. A 404 is
+retried on the next run. Today may be fetched once its first pulse is out, so that the last copy, on 31 Dec 2029,
+can hold that day. `fetch` fetches each certificate the pulses name once, one request at a time, 0.2 s apart
+(about 3,100 days, so roughly 30 minutes). It can be stopped with Ctrl-C and run again, and stops after 20 failed
+requests in a row.
+
+`days` verifies every pulse and proof, requires every day in the range to have been fetched, lists every problem
+it finds, and then writes nothing if there is one. `nist_days.json` records:
+- `first_day` and `last_day`;
+- the header days;
+- `end`, the pair that proves the empty days after the last header day;
+- `empty`, the pairs proving any empty day that the next held day cannot prove because a skipped day lies between;
+- `skipped_days`: `--skip-day DAY=REASON` leaves a header day out, and the file records it.
+
+`verify` proves the copy complete offline. Every day from `first_day` to `last_day` must be held, proven empty (by
+the next held day's "before" pulse, by `end`, or by its own pair in `empty`), or skipped; anything else is refused.
+It lists the skipped days with their reasons. It refuses a copy that starts after 2018-07-23 unless `--partial` is
+given, and warns when `last_day` is well before the date the copy says it was made on. That date is only the
+copy's own claim, so the publication checks compare `last_day` with the copy's OpenTimestamps time. A raw folder
+fetched by an earlier version of this tool lacks the proofs for empty days, so fetch into a new `--raw` folder.
+
+`nist_certs.txt` is the certificate list: one id (the certificate's SHA-512, in either case) per line, optionally
+followed by text, which never removes the id, with `#` for comments. v3 trusts only the certificates listed in
+`copies/CERTS.txt` in the snapshot, so `verify` needs a list: `copies/CERTS.txt` by default, another with `--certs`,
+or `--no-certs` for a self-check that is not the v3 check.
+
+If NIST ever served a pulse that fails verification, a copy holding it would fail as a whole (v3 section 5).
+Skipping that day keeps the copy, but section 7 asks for every day. No tool can satisfy both, so the skip is
+recorded and shown by `verify`.
+
+`python -m pytest -q test_nist_copy.py` tests both tools on 12 real pulses and the six certificates NIST has used
+(`testdata/nist/`, saved on Windows as downloaded, so with CRLF line ends, which neither JSON nor PEM depends on),
+and on synthetic beacons signed with a throwaway key and served by a local stand-in.
+
 ### Forward batches (from 3 Dec 2026)
 
 [SCHEDULE_v2.txt](SCHEDULE_v2.txt) (SHA-256 `766dc6c2517cf49cd0ea24ba69a1b199d5e87673901d047a56660f8705eae6c1`) fixes how later days are scored under v2, so that any
