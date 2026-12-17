@@ -131,6 +131,29 @@ keep it, as it may be the only full copy of the chain outside CURBy's servers. `
 tests both tools on 11 real pulses in six API answers (`testdata/curbyq/`), on chains signed with a throwaway test
 key, with tampered pulses and runs, and against a local stand-in for the API (outages, bad answers, Ctrl-C).
 
+#### Copying NIST for v3 (`copy_nist.py`)
+
+[nist_verify.py](nist_verify.py) checks a NIST Beacon 2.0 pulse with the standard library alone: the certificate's
+SHA-512 over its DER encoding must equal the pulse's certificateId, the RSA signature (PKCS#1 v1.5, SHA-512) must
+verify over the signed fields, and outputValue must equal SHA-512 of the signed fields followed by the signature.
+[copy_nist.py](copy_nist.py) builds the copy:
+
+```
+python copy_nist.py fetch                            # each day's header and the pulse before it, into nist_raw/
+python copy_nist.py days                             # verify everything, write nist_days.json and nist_certs.txt
+python copy_nist.py verify nist_days.json --compare nist_daily.jsonl   # offline check, and against run 4
+```
+
+For each UTC day, `fetch` asks for the pulse at 00:00 (as CONVENTION_v2.txt section 2 does), then the pulse its
+"previous" value names. If that one is also dated on the day, it walks back to the day's first pulse. Days with no
+pulse have no header. It fetches each certificate the pulses name once, one request at a time, 0.2 s apart (about
+3,100 days, so roughly 25 minutes). It can be stopped with Ctrl-C and run again, and stops after 20 failed requests
+in a row. `days` verifies every pulse and writes, for each day with a header, the header pulse and the pulse before
+it (none for pulse 1 of chain 1, the first pulse of Beacon 2.0). `nist_certs.txt` lists the certificates for
+`copies/CERTS.txt`, and `verify --certs CERTS.txt` also requires each certificate to be listed there.
+`python -m pytest -q test_nist_copy.py` tests both tools on real pulses and certificates (`testdata/nist/`), and on
+synthetic beacons signed with a throwaway key and served by a local stand-in.
+
 ### Forward batches (from 3 Dec 2026)
 
 [SCHEDULE_v2.txt](SCHEDULE_v2.txt) (SHA-256 `766dc6c2517cf49cd0ea24ba69a1b199d5e87673901d047a56660f8705eae6c1`) fixes how later days are scored under v2, so that any

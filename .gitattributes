@@ -13,3 +13,4 @@ capsule/CONVENTION_v3.txt -text
 capsule/CURBY_NOTE_v1_B.txt -text
 capsule/timestamps/*.ots binary
 capsule/testdata/curbyq/* -text
+capsule/testdata/nist/* -text
