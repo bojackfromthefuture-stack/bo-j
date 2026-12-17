@@ -280,6 +280,8 @@ class StandIn:
             got = self.hook(path)
             if got is not None:
                 return got
+        if self.beacon is None:
+            return 404, b"not found"
         parts = path.strip("/").split("/")
         p = None
         if parts[:2] == ["pulse", "time"]:
@@ -507,3 +509,54 @@ def test_speed(keys):
     for _ in range(50):
         nv.check_pulse(p, keys)
     assert (time.perf_counter() - t) / 50 < 0.05
+
+
+# ---- more real days: midnight headers, an outage inside a chain, the current certificate ----
+@pytest.mark.parametrize("day,header,before,bits", [
+    ("2018-07-24", "day_2018-07-24.json", "day_2018-07-24_before.json", "87ba"),
+    ("2024-06-13", "day_2024-06-13.json", "day_2024-06-13_before.json", "a10f"),
+    ("2021-01-04", "day_2021-01-01.json", "day_2021-01-01_before.json", "4381"),   # after Dec 31 09:01 - Jan 4
+])
+def test_more_real_day_proofs(keys, day, header, before, bits):
+    assert cn.check_day({"day": day, "header": real(header), "before": real(before)}, keys) == bits
+
+
+def test_every_sample_pulse_and_certificate(keys):
+    names = sorted(p.name for p in DATA.glob("*.json"))
+    used = {real(n)["certificateId"] for n in names}
+    for n in names:
+        nv.check_pulse(real(n), keys)
+    assert used == set(keys) and len(names) == 12
+    assert real("day_2021-01-01.json")["statusCode"] == 2                 # NIST marks the pulse after a gap
+
+
+def real_api_hook(path):
+    """NIST's real answers, byte for byte, for the four sample days."""
+    files = {"/pulse/time/1532390400000": "day_2018-07-24.json", "/chain/1/pulse/274": "day_2018-07-24_before.json",
+             "/pulse/time/1609459200000": "day_2021-01-01.json", "/pulse/time/1609718400000": "day_2021-01-01.json",
+             "/chain/1/pulse/1191049": "day_2021-01-01_before.json",
+             "/pulse/time/1718236800000": "day_2024-06-13.json", "/chain/2/pulse/851393": "day_2024-06-13_before.json"}
+    if path in files:
+        return 200, (DATA / files[path]).read_bytes()
+    if path.startswith("/certificate/"):
+        found = list(DATA.glob(f"cert_{path.rsplit('/', 1)[1][:16]}.pem"))
+        if found:
+            return 200, found[0].read_bytes()
+    return 404, b"not found"
+
+
+def test_real_answers_end_to_end(tmp_path, fast):
+    api = StandIn(None, real_api_hook)
+    raw = tmp_path / "raw"
+    try:
+        for d in ("2018-07-24", "2021-01-01", "2021-01-04", "2024-06-13"):
+            cn.main(["fetch", "--raw", str(raw), "--base-url", api.url, "--delay", "0", "--first", d, "--last", d])
+    finally:
+        api.close()
+    saved = cn.saved(str(raw / "days.jsonl"), "day")
+    assert saved["2021-01-01"] == {"day": "2021-01-01", "noHeader": True, "returned": "2021-01-04T18:03:00.000Z"}
+    out, certs = tmp_path / "days.json", tmp_path / "certs.txt"
+    cn.main(["days", "--raw", str(raw), "--out", str(out), "--certs-out", str(certs)])
+    headers = cn.check_days_file(str(out), cn.read_certs_list(str(certs)))
+    assert headers == {"2018-07-24": "87ba", "2021-01-04": "4381", "2024-06-13": "a10f"}
+    assert len(json.loads(out.read_text(encoding="utf-8"))["certificates"]) == 3
