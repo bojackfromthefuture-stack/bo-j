@@ -160,11 +160,15 @@ it finds, and then writes nothing if there is one. `nist_days.json` records:
 - `first_day` and `last_day`;
 - the header days;
 - `end`, the pair that proves the empty days after the last header day;
+- `empty`, the pairs proving any empty day that the next held day cannot prove because a skipped day lies between;
 - `skipped_days`: `--skip-day DAY=REASON` leaves a header day out, and the file records it.
 
-`verify` proves the copy complete offline. Every day from `first_day` to `last_day` must be held, proven empty by
-the next held day's "before" pulse (or by `end`), or skipped. It lists the skipped days and any days around them
-that cannot be proven. It refuses a copy that starts after 2018-07-23 unless `--partial` is given.
+`verify` proves the copy complete offline. Every day from `first_day` to `last_day` must be held, proven empty (by
+the next held day's "before" pulse, by `end`, or by its own pair in `empty`), or skipped; anything else is refused.
+It lists the skipped days with their reasons. It refuses a copy that starts after 2018-07-23 unless `--partial` is
+given, and warns when `last_day` is well before the date the copy says it was made on. That date is only the
+copy's own claim, so the publication checks compare `last_day` with the copy's OpenTimestamps time. A raw folder
+fetched by an earlier version of this tool lacks the proofs for empty days, so fetch into a new `--raw` folder.
 
 `nist_certs.txt` is the certificate list: one id (the certificate's SHA-512, in either case) per line, optionally
 followed by text, which never removes the id, with `#` for comments. v3 trusts only the certificates listed in

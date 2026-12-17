@@ -591,7 +591,7 @@ def test_verify_needs_a_certificate_list(built, tmp_path, monkeypatch):
     forger.emit("2024-06-12T23:59:00.000Z")
     forger.emit("2024-06-13T00:00:00.000Z")
     doc = {"format": cn.FORMAT, "made_utc": "x", "source": "x", "first_day": "2024-06-13", "last_day": "2024-06-13",
-           "skipped_days": [], "certificates": {forger.cid: forger.pem}, "end": None,
+           "skipped_days": [], "certificates": {forger.cid: forger.pem}, "end": None, "empty": [],
            "days": [{"day": "2024-06-13", "header": forger.pulses[1], "before": forger.pulses[0]}]}
     path = tmp_path / "forged.json"
     path.write_text(json.dumps(doc), encoding="utf-8")
@@ -816,7 +816,12 @@ def test_verify_shows_skips_and_what_they_hide(tmp_path, fast, capsys):
     cn.main(["verify", str(out), "--certs", str(certs)])
     text = capsys.readouterr().out
     assert "skipped 2018-07-27: signature fails (test)" in text
-    assert "can be neither held nor proven empty: 2018-07-26" in text
+    doc = json.loads(out.read_text(encoding="utf-8"))
+    assert [e["day"] for e in doc["empty"]] == ["2018-07-26"]          # proven by its own pair, held in the copy
+    doc["empty"] = []
+    out.write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(nv.Invalid, match="neither held nor proven empty.*2018-07-26"):
+        cn.check_days_file(str(out), cn.read_certs_list(str(certs)))
 
 
 def test_certs_list_with_bom_and_source_recorded(tmp_path, fast):
@@ -851,3 +856,46 @@ def test_note_pins_the_files_it_names(keys):
                   r"ends\), is ([0-9a-f]{64})", note)
     assert m and hashlib.sha256((HERE / "nist_verify.py").read_bytes()).hexdigest() == m.group(1)
     assert set(re.findall(r"^\s+([0-9a-f]{128})$", note, re.M)) == set(keys)
+
+
+def test_days_hidden_behind_a_skip_refused(built, tmp_path):
+    """R-M1: a hand edit keeping 23 and 28 Jul and skipping 27 Jul cannot hide 24-26 Jul."""
+    def hide(d, b):
+        d["days"] = [d["days"][0], d["days"][-1]]
+        d["skipped_days"] = [{"day": "2018-07-27", "reason": "x"}]
+    path, listed = edited(built, tmp_path, hide)
+    with pytest.raises(nv.Invalid, match="neither held nor proven empty"):
+        cn.check_days_file(path, listed)
+
+
+def test_empty_pair_for_a_day_with_a_pulse_refused(built, tmp_path):
+    """An 'empty' proof can only be made for a day with no pulse: consecutive signed pulses must span it."""
+    def fake(d, b):
+        d["days"] = [x for x in d["days"] if x["day"] != "2018-07-25"]
+        d["skipped_days"] = [{"day": "2018-07-27", "reason": "x"}]
+        d["empty"] = [{"day": "2018-07-25", "after": b.pulses[4], "before": b.pulses[3]}]
+    path, listed = edited(built, tmp_path, fake)
+    with pytest.raises(nv.Invalid, match="do not span the day"):
+        cn.check_days_file(path, listed)
+
+
+def test_short_copy_warns(built, tmp_path, capsys):
+    """R-L1: a copy that ends long before the date it says it was made on is flagged."""
+    path, listed = edited(built, tmp_path, lambda d, b: d.__setitem__("made_utc", "2026-12-17T00:00:00Z"))
+    cn.check_days_file(path, listed)
+    assert "WARNING: the copy says it was made on 2026-12-17 but ends on 2018-07-28" in capsys.readouterr().out
+
+
+def test_today_answered_with_the_latest_pulse_is_not_out_yet(tmp_path, fast, capsys):
+    """R-L2: if the beacon answers today's 00:00 with its latest pulse (dated yesterday), nothing fails."""
+    today = dt.datetime.now(dt.timezone.utc).date()
+    b = FakeBeacon(32)
+    b.emit("2018-07-23T19:26:00.000Z")
+    b.emit(f"{today - dt.timedelta(1)}T23:59:00.000Z")
+    api = StandIn(b, lambda p: (200, {"pulse": b.pulses[-1]}) if p.startswith("/pulse/time/") else None)
+    try:
+        cn.main(["fetch", "--raw", str(tmp_path / "raw"), "--base-url", api.url, "--delay", "0",
+                 "--first", today.isoformat(), "--last", today.isoformat()])
+    finally:
+        api.close()
+    assert "today's first pulse is not out yet" in capsys.readouterr().out
