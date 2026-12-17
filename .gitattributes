@@ -15,3 +15,4 @@ capsule/timestamps/*.ots binary
 capsule/testdata/curbyq/* -text
 capsule/testdata/nist/* -text
 capsule/NIST_NOTE_v1.txt -text
+capsule/nist_verify.py -text

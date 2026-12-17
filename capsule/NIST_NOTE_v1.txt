@@ -11,9 +11,10 @@ It changes nothing in CONVENTION_v3.txt; it records how one phrase of section 5 
    The reference NIST names for Beacon 2.0 is NISTIR 8213, "A Reference for Randomness Beacons: Format and
    Protocol Version 2" (Kelsey, Brandao, Peralta, Booth), published as a draft in May 2019,
    https://doi.org/10.6028/NIST.IR.8213-draft. NIST's publication page still lists it as a draft that NIST
-   continues to develop, and NIST's Beacon 2.0 page names that draft as its reference. No final version had
-   been published when this note was written. The draft's serialization differs from the beacon's in three
-   ways:
+   continues to develop (https://csrc.nist.gov/pubs/ir/8213/ipd), and NIST's Beacon 2.0 project page
+   (https://csrc.nist.gov/Projects/interoperable-randomness-beacons/beacon-20) names that draft as the reference
+   for version 2.0 of the beacon. No final version had been published when this note was written. The
+   draft's serialization differs from the beacon's in three ways:
      (a) it prefixes each non-integer field with its length as a 64-bit unsigned integer (its section 3.2 and
          section 4.1.2, equations 4 to 7); the beacon uses 4-byte (32-bit) lengths;
      (b) it gives external.statusCode as a 64-bit unsigned integer (its Table 1, and Algorithm 2); the beacon
@@ -26,14 +27,18 @@ It changes nothing in CONVENTION_v3.txt; it records how one phrase of section 5 
    The beacon at https://beacon.nist.gov/beacon/2.0 signs with RSASSA-PKCS1-v1_5 and SHA-512 over the signed
    fields serialized in this order: uri, version, cipherSuite, period, certificateId, chainIndex, pulseIndex,
    timeStamp, localRandomValue, external.sourceId, external.statusCode, external.value, the values of the five
-   listValues (previous, hour, day, month, year), precommitmentValue, statusCode. Strings and hex values are
-   written as a 4-byte big-endian length and then their bytes (UTF-8 for strings); cipherSuite, period and the
-   two status codes as 4-byte big-endian integers; chainIndex and pulseIndex as 8-byte big-endian integers.
-   outputValue is SHA-512 of those bytes followed by the signature bytes. capsule/nist_verify.py implements
-   exactly this.
+   listValues (previous, hour, day, month, year), precommitmentValue, statusCode. Each text or byte field is
+   written as a 4-byte big-endian length and then its bytes: uri, version and timeStamp are UTF-8 text, as
+   served; certificateId, localRandomValue, external.sourceId, external.value, the five list values and
+   precommitmentValue are hex, decoded to bytes. cipherSuite, period and the two status codes are 4-byte
+   big-endian integers; chainIndex and pulseIndex are 8-byte big-endian integers. signatureValue is hex, decoded
+   to bytes. outputValue is SHA-512 of the serialized fields followed by the signature bytes, with no length
+   before them. capsule/nist_verify.py implements exactly this; its SHA-256, as stored in the repository (LF
+   line ends), is 58598fe5bb6489ea33c7076a15c032cfea99aeb7767f5e577083d681a46e35da.
 
-   Twelve pulses served by the beacon, kept in capsule/testdata/nist/ as downloaded on 17 Dec 2026, all
-   verify under this format and none under the draft's (signature and outputValue alike):
+   Twelve pulses served by the beacon, kept in capsule/testdata/nist/ as downloaded on 17 Dec 2026 (saved on
+   Windows, so with CRLF line ends), all verify under this format and none under the draft's (signature and
+   outputValue alike):
      chain 1 pulse 1        2018-07-23T19:26:00.000Z      chain 1 pulse 2        2018-07-23T19:27:00.000Z
      chain 1 pulse 274      2018-07-23T23:59:00.000Z      chain 1 pulse 275      2018-07-24T00:00:00.000Z
      chain 1 pulse 1191049  2020-12-31T09:01:00.000Z      chain 1 pulse 1191050  2021-01-04T18:03:00.000Z
@@ -48,8 +53,21 @@ It changes nothing in CONVENTION_v3.txt; it records how one phrase of section 5 
      ed8e1b9745e337e38745a54579d97b21562cb703e44926666a1d6499a9e3399448cdf6b1403ec056314c129910e82b0e8af48c1e062a88828e178dfc82983c2b
      aa1e1ed43ed72a4a8e8535687074690c593adc683c122dbed16842acbfd697020ddb1c382bf06893b11836da1fc9df982ec34e4d9dc3c105a816950948a25005
      5b6386e6ac8a993bac8d99d6549deda44af82f2fa4a0e9c0025b6474ab0cbfcab67bfff264fda41aac003b0c9ee7fb77d2938dc0f286fb73cc8fa79864ec0c18
-   The finding was made by this project and confirmed by an independent review, with its own serializer and
-   OpenSSL, on 17 Dec 2026.
+   The SHA-256 of each file as stored:
+     6858fbc8adc2f0056ac48ee69335cb6e7266660fd52b41d8b689d530167a46fb  chain1_pulse1.json
+     342b7c8b02bbe427a7d8cdeb947043192f6b8cef4abc33cfe94a1b7d33b33022  chain1_pulse2.json
+     ec37a2198ed5ba2cf02e9ef3353f6679b6367ca18db1715dd089bc28d618cb26  chain2_pulse1.json
+     dfb86701a0f7d2b3bcd8cacb73ec7a510961b4cc9d2498a5423531423e42cb30  chain2_pulse1_before.json
+     30569d4e2ff08ce1c26fa53fee90be25664746da59d0e82559d5a523d0d3d89f  chain2_pulse2.json
+     f65f1ef42d2d84ab17861398acf5a880b1ed71df30beee5d287bb3c17c17e6b8  day_2018-07-24.json
+     722835e202b11bd6a21093e93195db9bb3f5e459d67f72391e07f0c26e258870  day_2018-07-24_before.json
+     1296aa6453788d1c0384b82e7bfc7b1258c2dc0a99ea91108fc3cdc60e4743cb  day_2021-01-01.json
+     40168e673f60d7fb8ac05e6dc4bbdff68361153e398a7ff69a51e7a512463581  day_2021-01-01_before.json
+     ec43025a43e8a864a4cac53415ee43af0a97feedec4bf7bdf2177bc8b25b1599  day_2024-06-13.json
+     9210067184e320e86e613a88a7c524a9e92cf6bee60ec3e6960af9dc8b5556ec  day_2024-06-13_before.json
+     b8665f0a358c7d1fd4d151b63116b1cf4f09055e3212a1dc0280f0375d5839b5  last.json
+   The finding was made by this project and confirmed by a separate audit commissioned by this project, with
+   its own serializer and OpenSSL, on 17 Dec 2026.
 
 4. Reading
    This project reads "as NIST specifies for Beacon 2.0" as the format NIST's Beacon 2.0 signs and serves,
@@ -57,5 +75,6 @@ It changes nothing in CONVENTION_v3.txt; it records how one phrase of section 5 
    reading would void the NIST source entirely; and because section 3's format is SHA-512 of the signed fields
    followed by the signature, which are section 5 (iii)'s own words. This reading is fixed now, before any
    NIST copy exists and years before the values that make the key, and it is not open to change after them.
-   If NIST publishes a final NISTIR 8213, it does not change this reading; a final text that matches section
-   3 only confirms it.
+   The other reading would void every NIST day. Neither reading depends on which days are scored, on D2030,
+   on B2030 or on the key, so this choice cannot favour any result. If NIST publishes a final NISTIR 8213, it
+   does not change this reading; a final text that matches section 3 only confirms it.
