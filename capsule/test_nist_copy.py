@@ -224,6 +224,18 @@ class FakeBeacon:
         self.pulses.append(p)
         return p
 
+    def resign(self, p):
+        """Sign an edited pulse again (signature and outputValue)."""
+        p = dict(p, signatureValue="", outputValue="")
+        signed = nv.signed_bytes(p)
+        k = (self.n.bit_length() + 7) // 8
+        t = nv.SHA512_PREFIX + hashlib.sha512(signed).digest()
+        em = b"\x00\x01" + b"\xff" * (k - len(t) - 3) + b"\x00" + t
+        sig = pow(int.from_bytes(em, "big"), self.d, self.n).to_bytes(k, "big")
+        p["signatureValue"] = sig.hex().upper()
+        p["outputValue"] = hashlib.sha512(signed + sig).hexdigest().upper()
+        return p
+
     def at_or_after(self, ms):
         for p in self.pulses:
             if dt.datetime.fromisoformat(p["timeStamp"][:-1]).replace(tzinfo=dt.timezone.utc).timestamp() * 1000 >= ms:
@@ -448,7 +460,7 @@ def edited(built, tmp_path, edit):
     (lambda d, b: d.__setitem__("first_day", "2018-07-24"), "partial copy"),
     (lambda d, b: d["skipped_days"].append({"day": "2018-07-24", "reason": "x"}), "skipped"),
     (lambda d, b: d.pop("end"), "format v2"),
-    (lambda d, b: d["days"][2]["header"].__setitem__("pulseIndex", 99), "bad signature"),
+    (lambda d, b: d["days"][2]["header"].__setitem__("pulseIndex", 99), "verifies against no certificate"),
 ])
 def test_tampered_days_file(built, tmp_path, edit, match):
     path, listed = edited(built, tmp_path, edit)
@@ -689,7 +701,7 @@ def test_unfetched_days_and_all_problems_reported(tmp_path, fast, capsys):
     with pytest.raises(SystemExit, match="3 problems"):
         cn.main(["days", "--raw", str(raw), "--out", str(tmp_path / "d.json"), "--certs-out", str(tmp_path / "c.txt")])
     out = capsys.readouterr().out
-    assert "never fetched" in out and out.count("bad signature") == 2
+    assert "never fetched" in out and out.count("verifies against no certificate the copy holds") == 2
 
 
 def test_skip_day_is_recorded(tmp_path, fast, capsys):
@@ -710,8 +722,8 @@ def test_skip_day_is_recorded(tmp_path, fast, capsys):
     capsys.readouterr()
     with pytest.raises(SystemExit, match="1 problems"):
         cn.main(["days", "--raw", str(raw), "--out", str(out), "--certs-out", str(tmp_path / "c.txt"),
-                 "--skip-day", "2018-07-26"])
-    assert "--skip-day names days that have no saved header: 2018-07-26" in capsys.readouterr().out
+                 "--skip-day", "2018-07-30"])
+    assert "the skips name days that were never fetched: 2018-07-30" in capsys.readouterr().out
 
 
 def test_previous_uri_fallback(tmp_path, fast):
@@ -899,3 +911,173 @@ def test_today_answered_with_the_latest_pulse_is_not_out_yet(tmp_path, fast, cap
     finally:
         api.close()
     assert "today's first pulse is not out yet" in capsys.readouterr().out
+
+
+# ---- NIST's anomalies (NIST_NOTE_v1_A.txt) ----
+ANOM = HERE / "testdata" / "nist_anomalies"
+
+
+def anom(name):
+    return json.loads((ANOM / name).read_text(encoding="utf-8"))["pulse"]
+
+
+@pytest.fixture(scope="module")
+def all_keys(keys):
+    out = dict(keys)
+    cid, key = nv.load_certificate((ANOM / "cert_87f27f431da3f584.pem").read_text(encoding="ascii"))
+    out[cid] = key
+    return out
+
+
+def test_pulse_signed_by_another_held_certificate(all_keys):
+    """2026-09-03 23:59 to 2026-10-23: the pulses name 87f27f43... (RSA-2048) but are signed with the key of
+    5b6386e6... (RSA-4096). v3 (iii) asks for a certificate the copy holds, not the one named: they pass."""
+    h, b = anom("chain2_pulse1925906.json"), anom("chain2_pulse1925905.json")
+    named = h["certificateId"].lower()
+    assert named.startswith("87f27f43") and all_keys[named][0].bit_length() == 2048
+    assert cn.check_pulse(h, all_keys).startswith("5b6386e6")
+    assert cn.check_day({"day": "2026-09-04", "header": h, "before": b}, all_keys) == h["outputValue"][:4].lower()
+    with pytest.raises(nv.Invalid, match="no certificate the copy holds"):
+        cn.check_pulse(h, {named: all_keys[named]})                     # without 5b6386e6... it fails
+    with pytest.raises(nv.Invalid, match="bad signature"):
+        nv.check_pulse(h, all_keys)                                    # the pinned verifier, named key only
+
+
+def test_trying_other_keys_masks_nothing_else(all_keys):
+    """Trying other certificates only answers a failed signature: a wrong outputValue or a malformed pulse is still
+    refused at once."""
+    h = copy.deepcopy(anom("chain2_pulse1925906.json"))
+    h["outputValue"] = "00" * 64
+    with pytest.raises(nv.Invalid, match="outputValue"):
+        cn.check_pulse(h, all_keys)
+    h = copy.deepcopy(anom("chain2_pulse1925906.json"))
+    h["cipherSuite"] = 1
+    with pytest.raises(nv.Invalid, match="cipherSuite"):
+        cn.check_pulse(h, all_keys)
+
+
+@pytest.mark.parametrize("name", ["chain2_pulse34731.json", "chain2_pulse67130.json"])
+def test_served_content_does_not_match_the_signature(all_keys, name):
+    """2022-10-25 16:33 to 2022-11-01, and 2022-11-21 14:21: the signature opens with the named key (ed8e1b97...) as
+    a valid PKCS#1 v1.5 block, but the digest inside is not SHA-512 of the served fields, and outputValue does not
+    match them either. Such a pulse fails v3 (iii) under every certificate."""
+    p = anom(name)
+    with pytest.raises(nv.Invalid, match="no certificate the copy holds|outputValue"):
+        cn.check_pulse(p, all_keys)
+    n, e = all_keys[p["certificateId"].lower()]
+    em = pow(int(p["signatureValue"], 16), e, n).to_bytes(512, "big")
+    assert em.startswith(b"\x00\x01\xff") and em[-83:-64] == nv.SHA512_PREFIX
+    signed = nv.signed_bytes(p)
+    assert em[-64:] != hashlib.sha512(signed).digest()
+    assert hashlib.sha512(signed + bytes.fromhex(p["signatureValue"])).hexdigest() != p["outputValue"].lower()
+
+
+def test_the_pulse_before_the_outage_is_fine(all_keys):
+    p, q = anom("chain2_pulse34730.json"), anom("chain2_pulse34731.json")
+    assert cn.check_pulse(p, all_keys).startswith("ed8e1b97")
+    assert q["listValues"][0]["value"].lower() == p["outputValue"].lower()    # the chain link itself holds
+
+
+def test_unlinked_restart_is_saved_and_must_be_skipped(tmp_path, fast):
+    """2022-11-21 14:21: pulse 2/67130 names no previous pulse (all zeros, no URI) and 2/67129 is not available.
+    fetch saves both days as unlinked without asking for 2/67129; days refuses them unless they are skipped."""
+    body = (ANOM / "chain2_pulse67130.json").read_bytes()
+    ms = {str(cn.day_ms(dt.date(2022, 11, d))) for d in (20, 21)}
+    cert = (DATA / "cert_ed8e1b9745e337e3.pem").read_bytes()
+    api = StandIn(None, lambda p: (200, body) if p.startswith("/pulse/time/") and p.rsplit("/", 1)[1] in ms
+                  else (200, cert) if p.startswith("/certificate/ed8e1b97")
+                  else (404, (ANOM / "chain2_pulse67129_answer.txt").read_bytes()))
+    raw = tmp_path / "raw"
+    try:
+        cn.main(["fetch", "--raw", str(raw), "--base-url", api.url, "--delay", "0", "--first", "2022-11-20",
+                 "--last", "2022-11-21"])
+    finally:
+        api.close()
+    assert not any("/chain/" in h for h in api.hits)                   # 2/67129 is never asked for
+    saved = cn.saved(str(raw / "days.jsonl"), "day")
+    assert saved["2022-11-20"]["noHeader"] and saved["2022-11-20"]["unlinked"] and saved["2022-11-20"]["before"] is None
+    assert saved["2022-11-21"]["header"]["pulseIndex"] == 67130 and saved["2022-11-21"]["unlinked"]
+    with pytest.raises(nv.Invalid, match="cannot be proven empty.*unlinked restart"):
+        cn.check_empty(saved["2022-11-20"], {})
+
+
+def test_skip_file_lets_a_copy_through_and_verify_shows_it(tmp_path, fast, capsys):
+    b = genesis_beacon(40)
+    restart = copy.deepcopy(b.pulses[2])                                # 24 Jul 00:00 restarts unlinked
+    for lv in restart["listValues"]:
+        lv["value"], lv["uri"] = "00" * 64, None
+    b.pulses[2] = b.resign(restart)
+    for i in range(3, len(b.pulses)):                                   # re-link the rest of the chain to it
+        q = copy.deepcopy(b.pulses[i])
+        for lv in q["listValues"]:
+            lv["value"] = b.pulses[i - 1]["outputValue"]
+        b.pulses[i] = b.resign(q)
+    api = StandIn(b)
+    raw = tmp_path / "raw"
+    cn.main(["fetch", "--raw", str(raw), "--base-url", api.url, "--delay", "0", "--first", "2018-07-23",
+             "--last", "2018-07-24"])
+    out, certs, skips = tmp_path / "d.json", tmp_path / "c.txt", tmp_path / "skips.txt"
+    with pytest.raises(SystemExit, match="1 problems"):
+        cn.main(["days", "--raw", str(raw), "--out", str(out), "--certs-out", str(certs)])
+    assert "2018-07-24: no pulse before the header, and the header is not pulse 1 of chain 1" in capsys.readouterr().out
+    skips.write_text("# test\n2018-07-24  restarts with no previous pulse (test)\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="1 problems"):              # the last day of a copy must be held
+        cn.main(["days", "--raw", str(raw), "--out", str(out), "--certs-out", str(certs), "--skip-file", str(skips)])
+    assert "the last day (2018-07-24) cannot be skipped" in capsys.readouterr().out
+    try:
+        cn.main(["fetch", "--raw", str(raw), "--base-url", api.url, "--delay", "0", "--first", "2018-07-25",
+                 "--last", "2018-07-25"])
+    finally:
+        api.close()
+    cn.main(["days", "--raw", str(raw), "--out", str(out), "--certs-out", str(certs), "--skip-file", str(skips)])
+    capsys.readouterr()
+    cn.main(["verify", str(out), "--certs", str(certs)])
+    text = capsys.readouterr().out
+    assert "skipped 2018-07-24: restarts with no previous pulse (test)" in text
+    assert "1 skipped" in text
+
+
+def test_skip_file_format(tmp_path):
+    path = tmp_path / "skips.txt"
+    path.write_text("\ufeff# c\n\n2022-10-16  no pulse\n2022-10-17\tsecond reason \n", encoding="utf-8")
+    assert cn.read_skip_file(str(path)) == {"2022-10-16": "no pulse", "2022-10-17": "second reason"}
+    for bad, match in (("2022-10-16\n", "not a day followed by a reason"),
+                       ("2022-10-16  a\n2022-10-16  b\n", "given twice"),
+                       ("2022-02-30  a\n", "not a date"),
+                       (" 2022-10-16  a\n", "not a day followed")):
+        path.write_text(bad, encoding="utf-8")
+        with pytest.raises(nv.Invalid, match=match):
+            cn.read_skip_file(str(path))
+
+
+def test_project_skip_list():
+    """NIST_SKIPS_v1.txt: the 19 days of NIST_NOTE_v1_A.txt, each with a reason."""
+    skips = cn.read_skip_file(str(HERE / "NIST_SKIPS_v1.txt"))
+    want = cn.date_range("2022-10-16", "2022-11-01") + ["2022-11-20", "2022-11-21"]
+    assert sorted(skips) == want and all(skips.values())
+
+
+def test_compare_run4_expects_skipped_days(built, tmp_path, capsys):
+    b, text, listed = built
+    doc = json.loads(text)
+    doc["skipped_days"] = [{"day": "2018-07-24", "reason": "test"}]
+    doc["days"] = [e for e in doc["days"] if e["day"] != "2018-07-24"]
+    path = tmp_path / "d.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    rows = [{"day": e["day"], "chainIndex": e["header"]["chainIndex"], "pulseIndex": e["header"]["pulseIndex"],
+             "outputValue": e["header"]["outputValue"]} for e in json.loads(text)["days"]]
+    run4 = tmp_path / "nist_daily.jsonl"
+    run4.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    assert cn.compare_run4(str(path), {}, str(run4))
+    assert "expected: 2018-07-24 is in run 4 but skipped in the copy (test)" in capsys.readouterr().out
+
+
+def test_note_a_pins_the_files_it_names():
+    """NIST_NOTE_v1_A.txt (to be timestamped) gives the SHA-256 of the skip list and of each evidence file."""
+    note = (HERE / "NIST_NOTE_v1_A.txt").read_text(encoding="ascii")
+    pinned = dict((name, h) for h, name in re.findall(r"^\s+([0-9a-f]{64})  (\S+)$", note, re.M))
+    assert sorted(pinned) == sorted(p.name for p in ANOM.iterdir())
+    for name, h in pinned.items():
+        assert hashlib.sha256((ANOM / name).read_bytes()).hexdigest() == h, name
+    m = re.search(r"NIST_SKIPS_v1\.txt lists the 19 days.*?Its SHA-256 is\s+([0-9a-f]{64})", note, re.S)
+    assert m and hashlib.sha256((HERE / "NIST_SKIPS_v1.txt").read_bytes()).hexdigest() == m.group(1)

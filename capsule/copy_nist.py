@@ -170,9 +170,20 @@ class NotFound(Failed):
     pass
 
 
+class Unlinked(Failed):
+    """A pulse that is not pulse 1 of chain 1 but names no previous pulse (all-zero value, no URI): NIST restarted
+    without linking back, so nothing can show what came before it."""
+
+
+ZERO = "00" * 64
+
+
 def find_previous(s, p, what):
     """The pulse p's signed "previous" value names, fetched and checked by its outputValue."""
     c, i, value = previous_of(p)
+    if value == ZERO and p["listValues"][0].get("uri") is None:
+        raise Unlinked(f"{what}: pulse {p['chainIndex']}/{p['pulseIndex']} names no previous pulse (an unlinked "
+                       f"restart)")
     if c is None:                               # an unusual URI: the pulse before in the same chain, if it fits
         if p["pulseIndex"] <= 1:
             raise Failed(f"{what}: pulse {p['chainIndex']}/{p['pulseIndex']} names no previous pulse")
@@ -189,6 +200,8 @@ def fetch_day(s, day, today):
         dated before it (None only for pulse 1 of chain 1);
     {"day", "noHeader": True, "after", "before"}: "after" is dated after the day and "before", the pulse its
         "previous" names, is dated before it, so the day has no pulse;
+    the same with "before": None and "unlinked": True when the walk back reaches a pulse that names no previous
+        pulse (an unlinked restart): the day cannot be proven, and `days` refuses it unless it is skipped;
     None: the day is today and its first pulse is not out yet."""
     d = day.isoformat()
     cur = s.pulse(f"/pulse/time/{day_ms(day)}", f"{d} 00:00")
@@ -206,7 +219,12 @@ def fetch_day(s, day, today):
             if day_of(cur) != d:
                 raise Failed(f"{d}: the day is before the beacon's first pulse")
             return {"day": d, "header": cur, "before": None}
-        b = find_previous(s, cur, d)
+        try:
+            b = find_previous(s, cur, d)
+        except Unlinked:
+            if day_of(cur) == d:
+                return {"day": d, "header": cur, "before": None, "unlinked": True}
+            return {"day": d, "noHeader": True, "after": cur, "before": None, "unlinked": True}
         if day_of(b) < d:
             if day_of(cur) == d:
                 return {"day": d, "header": cur, "before": b}
@@ -336,6 +354,27 @@ def cmd_fetch(a):
 
 
 # ---- checks shared by days and verify ----
+SIGNATURE_ERRORS = ("bad signature", "no certificate held")
+
+
+def check_pulse(p, keys):
+    """Verify one pulse as CONVENTION_v3 section 5 (iii) says: its signature verifies against a certificate the copy
+    holds (any of `keys`, the certificate the pulse names first), and its outputValue is SHA-512 of the signed fields
+    followed by the signature. Each try is nist_verify.check_pulse, unchanged, given that one certificate's key under
+    the name the pulse uses. Returns the id of the certificate whose key verifies."""
+    named = p.get("certificateId") if isinstance(p, dict) else None
+    named = named.lower() if isinstance(named, str) else ""
+    for cid in ([named] if named in keys else []) + sorted(k for k in keys if k != named):
+        try:
+            nv.check_pulse(p, {named: keys[cid]})
+            return cid
+        except nv.Invalid as e:
+            if not str(e).endswith(SIGNATURE_ERRORS):
+                raise                               # malformed, or outputValue wrong: the same under any key
+    raise nv.Invalid(f"pulse {p.get('chainIndex')}/{p.get('pulseIndex')}: its signature verifies against no "
+                     f"certificate the copy holds")
+
+
 def check_day(entry, keys):
     """CONVENTION_v3 section 5: the header pulse dated on D, and the pulse whose outputValue is its "previous"
     value dated before D, or the header is pulse 1 of chain 1. Returns the header's 16 bits."""
@@ -344,13 +383,16 @@ def check_day(entry, keys):
     d = entry["day"]
     if not isinstance(d, str) or not DAY.fullmatch(d):
         raise nv.Invalid(f"{d!r}: malformed day")
-    h = nv.check_pulse(entry["header"], keys)
+    check_pulse(entry["header"], keys)
+    h = entry["header"]
     if day_of(h) != d:
         raise nv.Invalid(f"{d}: the header pulse is dated {h['timeStamp']}")
     b = entry["before"]
     if b is None:
         if not is_genesis(h):
-            raise nv.Invalid(f"{d}: no pulse before the header, and the header is not pulse 1 of chain 1")
+            raise nv.Invalid(f"{d}: no pulse before the header, and the header is not pulse 1 of chain 1 (pulse "
+                             f"{h['chainIndex']}/{h['pulseIndex']} names no previous pulse, or the record is "
+                             f"incomplete)")
     else:
         check_link(b, h, keys, d)
         if not day_of(b) < d:
@@ -363,8 +405,8 @@ def check_day(entry, keys):
 
 def check_link(b, p, keys, what):
     """b and p verify, and b is the pulse p's signed "previous" value names."""
-    nv.check_pulse(p, keys)
-    nv.check_pulse(b, keys)
+    check_pulse(p, keys)
+    check_pulse(b, keys)
     if b["outputValue"].lower() != p["listValues"][0]["value"].lower():
         raise nv.Invalid(f"{what}: the pulse before is not the one the 'previous' value names")
 
@@ -372,6 +414,10 @@ def check_link(b, p, keys, what):
 def check_empty(rec, keys):
     """A day without a pulse: "after" is dated after it, "before" (the pulse "after" names as previous) before it."""
     d = rec["day"]
+    if rec.get("before") is None:
+        a = rec.get("after") or {}
+        raise nv.Invalid(f"{d}: cannot be proven empty: pulse {a.get('chainIndex')}/{a.get('pulseIndex')}, the first "
+                         f"after it, names no previous pulse (an unlinked restart)")
     check_link(rec["before"], rec["after"], keys, d)
     if not (day_of(rec["before"]) < d < day_of(rec["after"])):
         raise nv.Invalid(f"{d}: saved as having no header, but the pulses {rec['before']['timeStamp']} and "
@@ -414,6 +460,32 @@ def read_certs_list(path):
     return ids
 
 
+SKIP_LINE = re.compile(r"(\d{4}-\d{2}-\d{2})[ \t]+(\S.*)", re.ASCII)
+
+
+def read_skip_file(path):
+    """Days to leave out of the copy, one per line: the day (YYYY-MM-DD), spaces, then the reason, which is
+    required. Blank lines and lines starting with # are ignored; any other line, or a day given twice, is an
+    error."""
+    out = {}
+    with open(path, encoding="utf-8-sig") as f:
+        for n, line in enumerate(f, 1):
+            line = line.rstrip("\r\n")
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            m = SKIP_LINE.fullmatch(line)
+            if not m:
+                raise nv.Invalid(f"{path} line {n} is not a day followed by a reason")
+            try:
+                dt.date.fromisoformat(m.group(1))
+            except ValueError:
+                raise nv.Invalid(f"{path} line {n}: {m.group(1)} is not a date") from None
+            if m.group(1) in out:
+                raise nv.Invalid(f"{path} line {n}: {m.group(1)} is given twice")
+            out[m.group(1)] = m.group(2).strip()
+    return out
+
+
 def date_range(first, last):
     a, b = dt.date.fromisoformat(first), dt.date.fromisoformat(last)
     return [(a + dt.timedelta(n)).isoformat() for n in range((b - a).days + 1)]
@@ -435,8 +507,18 @@ def cmd_days(a):
         with open(os.path.join(a.raw, "source.txt"), encoding="utf-8") as f:
             source = f.read().strip()
     keys = keys_from(certs)
-    skip = dict(x.split("=", 1) if "=" in x else (x, "") for x in (a.skip_day or []))
     problems, entries, used, empty = [], [], set(), []
+    skip = {}
+    try:
+        if a.skip_file:
+            skip.update(read_skip_file(a.skip_file))
+    except nv.Invalid as e:
+        sys.exit(f"INVALID: {e}")
+    for x in a.skip_day or []:
+        d, _, why = x.partition("=")
+        if d in skip:
+            sys.exit(f"INVALID: {d} is skipped twice")
+        skip[d] = why
     first, last = min(days), max(days)
     if first < FIRST_DAY.isoformat():
         problems.append(f"days before {FIRST_DAY} are saved; Beacon 2.0 begins then. Fetch into a new --raw folder")
@@ -446,12 +528,12 @@ def cmd_days(a):
                         f"run fetch again")
     for d in sorted(days):
         rec = days[d]
+        if d in skip:
+            continue
         try:
             if rec.get("noHeader"):
                 check_empty(rec, keys)
                 empty.append(d)
-                continue
-            if d in skip:
                 continue
             entry = {"day": d, "header": rec["header"], "before": rec["before"]}
             check_day(entry, keys)
@@ -468,9 +550,9 @@ def cmd_days(a):
         if prev is not None and not key > prev:
             problems.append(f"{e['day']}: header pulse {key} does not come after the previous day's {prev}")
         prev = key
-    unknown = sorted(set(skip) - {d for d, r in days.items() if not r.get("noHeader")})
+    unknown = sorted(set(skip) - set(days))
     if unknown:
-        problems.append(f"--skip-day names days that have no saved header: {', '.join(unknown)}")
+        problems.append(f"the skips name days that were never fetched: {', '.join(unknown)}")
     if last in skip:
         problems.append(f"the last day ({last}) cannot be skipped; fetch with an earlier --last into a new folder")
     if problems:
@@ -494,8 +576,8 @@ def cmd_days(a):
     except nv.Invalid as e:
         sys.exit(f"INVALID: {e}; nothing was written")
     own = [{"day": d, "after": days[d]["after"], "before": days[d]["before"]} for d in sorted(unprovable)]
-    for e in entries + ([end] if end else []) + own:
-        used.update(p["certificateId"].lower() for p in (e.get("header"), e.get("before"), e.get("after")) if p)
+    for e in entries + ([end] if end else []) + own:       # the certificates whose keys verify the pulses written
+        used.update(check_pulse(p, keys) for p in (e.get("header"), e.get("before"), e.get("after")) if p)
     made = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     head = {"format": FORMAT, "made_utc": made, "source": source, "first_day": first, "last_day": last,
             "skipped_days": [{"day": d, "reason": skip[d]} for d in sorted(skip)],
@@ -634,7 +716,9 @@ def next_day(d):
 def compare_run4(days_path, headers, run4_path):
     """Compare with run 4's nist_daily.jsonl (fetch_daily_nist.py): same days with a header, same pulse."""
     with open(days_path, encoding="utf-8") as f:
-        mine = {e["day"]: e["header"] for e in nv.loads(f.read())["days"]}
+        doc = nv.loads(f.read())
+    mine = {e["day"]: e["header"] for e in doc["days"]}
+    skipped = {s["day"]: s["reason"] for s in doc["skipped_days"]}
     theirs = {}
     with open(run4_path, encoding="utf-8") as f:
         for line in f:
@@ -643,11 +727,15 @@ def compare_run4(days_path, headers, run4_path):
                 if not r.get("noHeader"):
                     theirs[r["day"]] = r
     span = (min(theirs), max(theirs)) if theirs else (None, None)
-    bad = []
+    bad, expected = [], []
     for d in sorted(set(mine) | set(theirs)):
         if span[0] and not span[0] <= d <= span[1]:
             continue                            # outside run 4's range
         m, t = mine.get(d), theirs.get(d)
+        if d in skipped and m is None:
+            if t is not None:
+                expected.append(d)              # a header in run 4, left out of the copy for a recorded reason
+            continue
         if m is None or t is None or (m["chainIndex"], m["pulseIndex"]) != (t["chainIndex"], t["pulseIndex"]) \
                 or m["outputValue"].lower() != t["outputValue"].lower():
             bad.append(d)
@@ -655,9 +743,11 @@ def compare_run4(days_path, headers, run4_path):
         m, t = mine.get(d), theirs.get(d)
         print(f"  differs: {d} copy={m and (m['chainIndex'], m['pulseIndex'])} "
               f"run4={t and (t['chainIndex'], t['pulseIndex'])}")
+    for d in expected:
+        print(f"  expected: {d} is in run 4 but skipped in the copy ({skipped[d] or 'no reason given'})")
     inside = sum(1 for d in mine if span[0] and span[0] <= d <= span[1])
     print(f"compared with {run4_path} ({span[0]} to {span[1]}): {inside} days in the copy, {len(theirs)} in run 4, "
-          f"{len(bad)} differ")
+          f"{len(bad)} differ" + (f" (and {len(expected)} skipped days expected)" if expected else ""))
     return not bad
 
 
@@ -697,8 +787,10 @@ def main(argv=None):
     d.add_argument("--raw", default="nist_raw")
     d.add_argument("--out", default="nist_days.json")
     d.add_argument("--certs-out", default="nist_certs.txt")
-    d.add_argument("--skip-day", action="append", metavar="DAY[=REASON]", help="leave a header day out "
-                   "(repeatable); recorded in the days file and shown by verify")
+    d.add_argument("--skip-day", action="append", metavar="DAY[=REASON]", help="leave a day out (repeatable); "
+                   "recorded in the days file and shown by verify")
+    d.add_argument("--skip-file", metavar="FILE", help="days to leave out, one per line with its reason (for the "
+                   "project's copies: NIST_SKIPS_v1.txt)")
     v = sub.add_parser("verify")
     v.add_argument("file")
     v.add_argument("--certs", metavar="CERTS_TXT", help="the certificate list (default: copies/CERTS.txt next to "

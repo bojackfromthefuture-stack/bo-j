@@ -142,7 +142,7 @@ That is the format NIST's beacon signs and serves. It differs from the 2019 draf
 
 ```
 python copy_nist.py fetch                            # each day's header and the pulse before it, into nist_raw/
-python copy_nist.py days                             # verify everything, write nist_days.json and nist_certs.txt
+python copy_nist.py days --skip-file NIST_SKIPS_v1.txt    # verify everything, write nist_days.json, nist_certs.txt
 python copy_nist.py verify nist_days.json --certs nist_certs.txt --compare nist_daily.jsonl
 ```
 
@@ -178,6 +178,19 @@ or `--no-certs` for a self-check that is not the v3 check.
 If NIST ever served a pulse that fails verification, a copy holding it would fail as a whole (v3 section 5).
 Skipping that day keeps the copy, but section 7 asks for every day. No tool can satisfy both, so the skip is
 recorded and shown by `verify`.
+
+NIST's archive has three such anomalies, recorded in [NIST_NOTE_v1_A.txt](NIST_NOTE_v1_A.txt):
+- From 3 Sep to 23 Oct 2026, pulses name one certificate but are signed with the key of another that NIST later
+  names. v3 asks for a certificate the copy holds, not the one named, so `copy_nist.py` tries the named
+  certificate first, then each other held certificate, and these pulses pass.
+- From 25 Oct to 1 Nov 2022, after an outage, the pulses NIST serves do not match their signatures.
+- On 21 Nov 2022, a restart names no previous pulse. `fetch` saves such a day as `unlinked` instead of failing.
+
+The 19 days they make unprovable are listed, each with its reason, in [NIST_SKIPS_v1.txt](NIST_SKIPS_v1.txt),
+which `days --skip-file` reads. A skip may name any fetched day except the last. For the project's copies:
+- 2,722 days are held with their header;
+- 328 days are proven empty;
+- 19 days are skipped, from 2018-07-23 to 2026-12-16.
 
 `python -m pytest -q test_nist_copy.py` tests both tools on 12 real pulses and the six certificates NIST has used
 (`testdata/nist/`, saved on Windows as downloaded, so with CRLF line ends, which neither JSON nor PEM depends on),
