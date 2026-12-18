@@ -1,0 +1,8 @@
+# NIST days left out of the project's copies (CONVENTION_v3.txt section 5), with the reason for each.
+# Read by: python copy_nist.py days (this file next to the tool is the default), and checked by verify.
+# See NIST_NOTE_v1_A.txt, section 3, for the evidence. One day per line: the UTC day, spaces, the reason.
+#
+# The unlinked restart of 2022-11-21 14:21: chain 2 pulse 67130 names no previous pulse, pulse 67129 is not
+# available, and pulse 67130 does not match its signature, so neither day can be proven as section 5 requires.
+2022-11-20  no pulse; the first pulse after it, 2/67130, names no previous pulse, so it cannot be proven empty
+2022-11-21  header pulse 2/67130 does not match its signature, and names no previous pulse
