@@ -538,8 +538,9 @@ def apply_corrections(rec, corrections, applied, problems):
         field, served, signed = corrections[key]
         lv = [x for x in p["listValues"] if x.get("type") == field]
         have = lv[0]["value"].lower() if len(lv) == 1 else None
-        if have == signed:
-            continue                            # NIST serves the signed value: nothing to correct
+        if have == signed:                      # NIST serves the signed value: nothing to restore, but the copy
+            applied[key] = {"chainIndex": key[0], "pulseIndex": key[1], "field": field, "served": served}
+            continue                            # still lists it, as verify requires of every pinned pulse held
         if have != served:
             problems.append(f"{rec['day']}: pulse {key[0]}/{key[1]} serves {field} {str(have)[:16]}..., not the "
                             f"value the correction list gives")
@@ -655,25 +656,37 @@ def cmd_days(a):
             "skipped_days": [{"day": d, "reason": skip[d]} for d in sorted(skip)],
             "corrections": [applied[k] for k in sorted(applied) if k in written],
             "certificates": {cid: certs[cid] for cid in sorted(used)}, "end": end, "empty": own}
-    with open(a.out, "w", encoding="utf-8", newline="\n") as f:
+    out_tmp, certs_tmp = a.out + ".unchecked", a.certs_out + ".unchecked"
+    with open(out_tmp, "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps(head, separators=(",", ":"))[:-1] + ',\n"days":[\n'
                 + ",\n".join(json.dumps(e, separators=(",", ":")) for e in entries) + "\n]}\n")
-    with open(a.certs_out, "w", encoding="utf-8", newline="\n") as f:
+    with open(certs_tmp, "w", encoding="utf-8", newline="\n") as f:
         f.write("# NIST Beacon 2.0 signing certificates: SHA-512 of each certificate's DER encoding (its certificateId),\n"
                 "# then free text, which never removes the id. Lines starting with # are comments.\n")
         for cid in sorted(used):
             r = cert_recs[cid]
             f.write(f"{cid}  served at {r.get('url', source + '/certificate/' + cid)}, fetched "
                     f"{r.get('fetched_utc', made)}\n")
+    try:                                        # the files take their names only once they check
+        check_days_file(out_tmp, read_certs_list(certs_tmp), quiet=True, partial_ok=True,
+                        skips_list=read_skip_file(skip_file) if skip_file and not a.skip_day else None,
+                        corrections_list=corrections if corr_file else None)
+    except BaseException:
+        for t in (out_tmp, certs_tmp):
+            try:
+                os.remove(t)
+            except OSError:
+                pass
+        print("the files written did not pass the re-read check: nothing was written", file=sys.stderr)
+        raise
+    os.replace(certs_tmp, a.certs_out)
+    os.replace(out_tmp, a.out)
     print(f"{first} to {last}: {len(entries)} days with a header, {len(empty)} proven empty, {len(skip)} skipped, "
           f"{len(head['corrections'])} pulses held as NIST signed them; {len(used)} certificates -> {a.out}, "
           f"{a.certs_out}")
     if first != FIRST_DAY.isoformat():
         print(f"note: this is a partial copy (it starts on {first}, not {FIRST_DAY}); verify refuses it without "
               f"--partial")
-    check_days_file(a.out, read_certs_list(a.certs_out), quiet=True, partial_ok=True,
-                    skips_list=read_skip_file(skip_file) if skip_file and not a.skip_day else None,
-                    corrections_list=corrections if corr_file else None)
     print(f"re-read and verified offline against {a.certs_out}: OK")
 
 

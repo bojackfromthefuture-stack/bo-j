@@ -1201,3 +1201,44 @@ def test_pinned_list_hashes_match_note_a():
     note = (HERE / "NIST_NOTE_v1_A.txt").read_text(encoding="ascii")
     for name, h in cn.PINNED_LISTS.items():
         assert h in note and hashlib.sha256((HERE / name).read_bytes()).hexdigest() == h
+
+
+def _fetch_genesis(tmp_path, b):
+    api = StandIn(b)
+    raw = tmp_path / "raw"
+    try:
+        cn.main(["fetch", "--raw", str(raw), "--base-url", api.url, "--delay", "0", "--first", "2018-07-23",
+                 "--last", "2018-07-28"])
+    finally:
+        api.close()
+    return raw
+
+
+def test_pinned_pulse_already_served_signed_is_recorded(tmp_path, fast):
+    """L-1 (re-review of a122e40): if NIST serves the signed value, days still records the pinned correction,
+    so the copy passes days and verify; a removed entry is still refused."""
+    b = genesis_beacon(42)
+    raw = _fetch_genesis(tmp_path, b)
+    out, certs, corr = tmp_path / "d.json", tmp_path / "c.txt", tmp_path / "corr.txt"
+    corr.write_text(f"1 4 month {'EE' * 64} {b.pulses[3]['listValues'][3]['value']}\n", encoding="utf-8")
+    cn.main(["days", "--raw", str(raw), "--out", str(out), "--certs-out", str(certs), "--corrections", str(corr)])
+    doc = json.loads(out.read_text(encoding="utf-8"))
+    assert doc["corrections"] == [{"chainIndex": 1, "pulseIndex": 4, "field": "month", "served": "ee" * 64}]
+    cn.main(["verify", str(out), "--certs", str(certs), "--corrections", str(corr)])
+    doc["corrections"] = []
+    out.write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(SystemExit, match="does not record the correction"):
+        cn.main(["verify", str(out), "--certs", str(certs), "--corrections", str(corr)])
+
+
+def test_days_writes_nothing_when_its_check_fails(tmp_path, fast, monkeypatch):
+    """N-1 (re-review of a122e40): files that fail days' own re-read check are not left behind."""
+    raw = _fetch_genesis(tmp_path, genesis_beacon(42))
+    out, certs = tmp_path / "d.json", tmp_path / "c.txt"
+
+    def broken(*args, **kw):
+        raise nv.Invalid("simulated failure")
+    monkeypatch.setattr(cn, "check_days_file", broken)
+    with pytest.raises((SystemExit, nv.Invalid)):
+        cn.main(["days", "--raw", str(raw), "--out", str(out), "--certs-out", str(certs)])
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["raw"]

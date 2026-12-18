@@ -193,8 +193,8 @@ NIST's archive has three anomalies, recorded in [NIST_NOTE_v1_A.txt](NIST_NOTE_v
 
 `days` reads both lists from next to the tool by default (`--skip-file` and `--corrections` name others).
 `verify` requires the copy's skips (days and reasons) and its corrections to be exactly the pinned lists' within
-the copy's range (`--skips` and `--corrections` name others). For the project's copies from 2018-07-23 to
-2026-12-16:
+the copy's range (`--skips` and `--corrections` name others). `verify` prints each list's SHA-256 and warns when
+it is not the one NIST_NOTE_v1_A.txt pins. For the project's copies from 2018-07-23 to 2026-12-16:
 - 2,730 days are held with their header;
 - 337 days are proven empty;
 - 2 days are skipped;
