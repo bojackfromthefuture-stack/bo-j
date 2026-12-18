@@ -603,7 +603,7 @@ def test_verify_needs_a_certificate_list(built, tmp_path, monkeypatch):
     forger.emit("2024-06-12T23:59:00.000Z")
     forger.emit("2024-06-13T00:00:00.000Z")
     doc = {"format": cn.FORMAT, "made_utc": "x", "source": "x", "first_day": "2024-06-13", "last_day": "2024-06-13",
-           "skipped_days": [], "certificates": {forger.cid: forger.pem}, "end": None, "empty": [],
+           "skipped_days": [], "corrections": [], "certificates": {forger.cid: forger.pem}, "end": None, "empty": [],
            "days": [{"day": "2024-06-13", "header": forger.pulses[1], "before": forger.pulses[0]}]}
     path = tmp_path / "forged.json"
     path.write_text(json.dumps(doc), encoding="utf-8")
@@ -825,7 +825,14 @@ def test_verify_shows_skips_and_what_they_hide(tmp_path, fast, capsys):
     cn.main(["days", "--raw", str(raw), "--out", str(out), "--certs-out", str(certs),
              "--skip-day", "2018-07-27=signature fails (test)"])              # 26 Jul is empty, 27 Jul skipped
     capsys.readouterr()
-    cn.main(["verify", str(out), "--certs", str(certs)])
+    with pytest.raises(SystemExit, match="not the pinned skip list"):    # M1: a skip must be on the pinned list
+        cn.main(["verify", str(out), "--certs", str(certs)])
+    pinned = tmp_path / "skips.txt"
+    pinned.write_text("2018-07-27  signature fails (other reason)\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="not the pinned skip list"):    # and with the same reason
+        cn.main(["verify", str(out), "--certs", str(certs), "--skips", str(pinned)])
+    pinned.write_text("2018-07-27  signature fails (test)\n", encoding="utf-8")
+    cn.main(["verify", str(out), "--certs", str(certs), "--skips", str(pinned)])
     text = capsys.readouterr().out
     assert "skipped 2018-07-27: signature fails (test)" in text
     doc = json.loads(out.read_text(encoding="utf-8"))
@@ -1031,7 +1038,7 @@ def test_skip_file_lets_a_copy_through_and_verify_shows_it(tmp_path, fast, capsy
         api.close()
     cn.main(["days", "--raw", str(raw), "--out", str(out), "--certs-out", str(certs), "--skip-file", str(skips)])
     capsys.readouterr()
-    cn.main(["verify", str(out), "--certs", str(certs)])
+    cn.main(["verify", str(out), "--certs", str(certs), "--skips", str(skips)])
     text = capsys.readouterr().out
     assert "skipped 2018-07-24: restarts with no previous pulse (test)" in text
     assert "1 skipped" in text
@@ -1051,10 +1058,9 @@ def test_skip_file_format(tmp_path):
 
 
 def test_project_skip_list():
-    """NIST_SKIPS_v1.txt: the 19 days of NIST_NOTE_v1_A.txt, each with a reason."""
+    """NIST_SKIPS_v1.txt: the 2 days of NIST_NOTE_v1_A.txt section 3, each with a reason."""
     skips = cn.read_skip_file(str(HERE / "NIST_SKIPS_v1.txt"))
-    want = cn.date_range("2022-10-16", "2022-11-01") + ["2022-11-20", "2022-11-21"]
-    assert sorted(skips) == want and all(skips.values())
+    assert sorted(skips) == ["2022-11-20", "2022-11-21"] and all(skips.values())
 
 
 def test_compare_run4_expects_skipped_days(built, tmp_path, capsys):
@@ -1079,5 +1085,78 @@ def test_note_a_pins_the_files_it_names():
     assert sorted(pinned) == sorted(p.name for p in ANOM.iterdir())
     for name, h in pinned.items():
         assert hashlib.sha256((ANOM / name).read_bytes()).hexdigest() == h, name
-    m = re.search(r"NIST_SKIPS_v1\.txt lists the 19 days.*?Its SHA-256 is\s+([0-9a-f]{64})", note, re.S)
-    assert m and hashlib.sha256((HERE / "NIST_SKIPS_v1.txt").read_bytes()).hexdigest() == m.group(1)
+    for name in ("NIST_SKIPS_v1.txt", "NIST_CORRECTIONS_v1.txt"):
+        m = re.search(re.escape(name) + r" lists .*?its SHA-256 is\s+([0-9a-f]{64})", note, re.S)
+        assert m and hashlib.sha256((HERE / name).read_bytes()).hexdigest() == m.group(1), name
+
+
+# ---- corrections: pulses held as NIST signed them (NIST_NOTE_v1_A.txt section 2) ----
+def test_project_corrections_restore_the_signed_month(all_keys):
+    """NIST_CORRECTIONS_v1.txt: 15 pulses from 2/34731 to 2/43811, their month value restored to that of 2/13228.
+    On the real evidence pulse 2/34731 then verifies, and its outputValue (the header bits) is unchanged."""
+    corr = cn.read_corrections(str(HERE / "NIST_CORRECTIONS_v1.txt"))
+    assert len(corr) == 15 and min(corr) == (2, 34731) and max(corr) == (2, 43811)
+    assert {v[0] for v in corr.values()} == {"month"} and len({v[1:] for v in corr.values()}) == 1
+    p = anom("chain2_pulse34731.json")
+    with pytest.raises(nv.Invalid):
+        cn.check_pulse(p, all_keys)
+    rec, applied, problems = {"day": "2022-10-25", "header": copy.deepcopy(p)}, {}, []
+    cn.apply_corrections(rec, corr, applied, problems)
+    assert not problems and applied[(2, 34731)]["field"] == "month"
+    assert cn.check_pulse(rec["header"], all_keys).startswith("ed8e1b97")
+    assert rec["header"]["outputValue"] == p["outputValue"]
+    assert rec["header"]["listValues"][3]["value"].lower() == corr[(2, 34731)][2]
+    assert p["listValues"][4]["value"] == rec["header"]["listValues"][4]["value"]     # nothing else changed
+
+
+def test_correction_needs_the_listed_served_value(all_keys):
+    corr = cn.read_corrections(str(HERE / "NIST_CORRECTIONS_v1.txt"))
+    p = copy.deepcopy(anom("chain2_pulse34731.json"))
+    p["listValues"][3]["value"] = "11" * 64
+    rec, applied, problems = {"day": "2022-10-25", "header": p}, {}, []
+    cn.apply_corrections(rec, corr, applied, problems)
+    assert problems and "not the value the correction list gives" in problems[0] and not applied
+
+
+def test_corrections_file_format(tmp_path):
+    path = tmp_path / "c.txt"
+    a, b = "ab" * 64, "cd" * 64
+    path.write_text(f"# c\n2 5 month {a} {b}\n", encoding="utf-8")
+    assert cn.read_corrections(str(path)) == {(2, 5): ("month", a, b)}
+    for bad, match in ((f"2 5 month {a} {a}\n", "the same"), (f"2 5 month {a} {b}\n2 5 day {a} {b}\n", "twice"),
+                       (f"2 5 week {a} {b}\n", "not: chain"), (f"2 5 month {a}\n", "not: chain")):
+        path.write_text(bad, encoding="utf-8")
+        with pytest.raises(nv.Invalid, match=match):
+            cn.read_corrections(str(path))
+
+
+def test_served_value_differs_end_to_end(tmp_path, fast, capsys):
+    """A synthetic beacon serves a wrong list value on one pulse: days refuses it, holds it as signed with a
+    correction list, and verify accepts the copy only with that list."""
+    b = genesis_beacon(41)
+    wrong = copy.deepcopy(b.pulses[3])                                # 24 Jul 12:00, the pulse before 25 Jul
+    signed_month = wrong["listValues"][3]["value"]
+    wrong["listValues"][3]["value"] = "EE" * 64                        # served, not signed
+    served = copy.deepcopy(b.pulses)
+    served[3] = wrong
+    b.pulses = served
+    api = StandIn(b)
+    raw = tmp_path / "raw"
+    try:
+        cn.main(["fetch", "--raw", str(raw), "--base-url", api.url, "--delay", "0", "--first", "2018-07-23",
+                 "--last", "2018-07-28"])
+    finally:
+        api.close()
+    out, certs, corr, none = tmp_path / "d.json", tmp_path / "c.txt", tmp_path / "corr.txt", tmp_path / "none.txt"
+    none.write_text("# none\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="1 problems"):
+        cn.main(["days", "--raw", str(raw), "--out", str(out), "--certs-out", str(certs), "--corrections", str(none)])
+    corr.write_text(f"1 4 month {'EE' * 64} {signed_month}\n", encoding="utf-8")
+    cn.main(["days", "--raw", str(raw), "--out", str(out), "--certs-out", str(certs), "--corrections", str(corr)])
+    doc = json.loads(out.read_text(encoding="utf-8"))
+    assert doc["corrections"] == [{"chainIndex": 1, "pulseIndex": 4, "field": "month", "served": "ee" * 64}]
+    capsys.readouterr()
+    cn.main(["verify", str(out), "--certs", str(certs), "--corrections", str(corr)])
+    assert "1 pulses held as NIST signed them" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="not the pinned correction list"):
+        cn.main(["verify", str(out), "--certs", str(certs), "--corrections", str(none)])

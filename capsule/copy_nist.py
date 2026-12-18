@@ -41,7 +41,7 @@ import nist_verify as nv  # noqa: E402
 BASE_URL = "https://beacon.nist.gov/beacon/2.0"
 FIRST_DAY = dt.date(2018, 7, 23)
 GENESIS = (1, 1, "2018-07-23T19:26:00.000Z")         # chain 1, pulse 1: the first pulse of Beacon 2.0
-FORMAT = "bo-j NIST day proofs v2"            # v2: first_day, last_day, end; empty days proven
+FORMAT = "bo-j NIST day proofs v3"            # v3: corrections; v2: first_day, last_day, end, empty
 URL_TIMEOUT = 20.0
 RETRY_DELAY = 1.0
 MAX_CONSECUTIVE_FAILED = 20
@@ -486,6 +486,55 @@ def read_skip_file(path):
     return out
 
 
+CORRECTION_LINE = re.compile(r"([1-9][0-9]{0,5}) ([1-9][0-9]{0,9}) (previous|hour|day|month|year) ([0-9A-Fa-f]{128}) "
+                             r"([0-9A-Fa-f]{128})", re.ASCII)
+HERE = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_SKIPS = os.path.join(HERE, "NIST_SKIPS_v1.txt")
+DEFAULT_CORRECTIONS = os.path.join(HERE, "NIST_CORRECTIONS_v1.txt")
+
+
+def read_corrections(path):
+    """Pulses to hold as NIST signed them: {(chain, pulse): (field, served value, signed value)}, values in lower
+    case. One per line: chain, pulse, list value type, served value, signed value; # comments; anything else is an
+    error."""
+    out = {}
+    with open(path, encoding="utf-8-sig") as f:
+        for n, line in enumerate(f, 1):
+            line = line.rstrip("\r\n")
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            m = CORRECTION_LINE.fullmatch(line)
+            if not m:
+                raise nv.Invalid(f"{path} line {n} is not: chain pulse field served-value signed-value")
+            key = (int(m.group(1)), int(m.group(2)))
+            if key in out:
+                raise nv.Invalid(f"{path} line {n}: pulse {key} is given twice")
+            if m.group(4).lower() == m.group(5).lower():
+                raise nv.Invalid(f"{path} line {n}: the served and signed values are the same")
+            out[key] = (m.group(3), m.group(4).lower(), m.group(5).lower())
+    return out
+
+
+def apply_corrections(rec, corrections, applied, problems):
+    """Replace, in each pulse of a raw record, a listed served value by the value NIST signed."""
+    for role in ("header", "before", "after"):
+        p = rec.get(role)
+        key = (p.get("chainIndex"), p.get("pulseIndex")) if isinstance(p, dict) else None
+        if key not in corrections:
+            continue
+        field, served, signed = corrections[key]
+        lv = [x for x in p["listValues"] if x.get("type") == field]
+        have = lv[0]["value"].lower() if len(lv) == 1 else None
+        if have == signed:
+            continue                            # NIST serves the signed value: nothing to correct
+        if have != served:
+            problems.append(f"{rec['day']}: pulse {key[0]}/{key[1]} serves {field} {str(have)[:16]}..., not the "
+                            f"value the correction list gives")
+            continue
+        lv[0]["value"] = signed.upper()
+        applied[key] = {"chainIndex": key[0], "pulseIndex": key[1], "field": field, "served": served}
+
+
 def date_range(first, last):
     a, b = dt.date.fromisoformat(first), dt.date.fromisoformat(last)
     return [(a + dt.timedelta(n)).isoformat() for n in range((b - a).days + 1)]
@@ -508,12 +557,17 @@ def cmd_days(a):
             source = f.read().strip()
     keys = keys_from(certs)
     problems, entries, used, empty = [], [], set(), []
-    skip = {}
+    skip, corrections, applied = {}, {}, {}
+    skip_file = a.skip_file or (DEFAULT_SKIPS if os.path.exists(DEFAULT_SKIPS) else None)
+    corr_file = a.corrections or (DEFAULT_CORRECTIONS if os.path.exists(DEFAULT_CORRECTIONS) else None)
     try:
-        if a.skip_file:
-            skip.update(read_skip_file(a.skip_file))
+        if skip_file:
+            skip.update(read_skip_file(skip_file))
+        if corr_file:
+            corrections = read_corrections(corr_file)
     except nv.Invalid as e:
         sys.exit(f"INVALID: {e}")
+    skip = {d: why for d, why in skip.items() if d in days}      # a listed day outside the fetched range
     for x in a.skip_day or []:
         d, _, why = x.partition("=")
         if d in skip:
@@ -530,6 +584,7 @@ def cmd_days(a):
         rec = days[d]
         if d in skip:
             continue
+        apply_corrections(rec, corrections, applied, problems)
         try:
             if rec.get("noHeader"):
                 check_empty(rec, keys)
@@ -550,7 +605,7 @@ def cmd_days(a):
         if prev is not None and not key > prev:
             problems.append(f"{e['day']}: header pulse {key} does not come after the previous day's {prev}")
         prev = key
-    unknown = sorted(set(skip) - set(days))
+    unknown = sorted({x.partition("=")[0] for x in a.skip_day or []} - set(days))
     if unknown:
         problems.append(f"the skips name days that were never fetched: {', '.join(unknown)}")
     if last in skip:
@@ -576,11 +631,16 @@ def cmd_days(a):
     except nv.Invalid as e:
         sys.exit(f"INVALID: {e}; nothing was written")
     own = [{"day": d, "after": days[d]["after"], "before": days[d]["before"]} for d in sorted(unprovable)]
+    written = set()
     for e in entries + ([end] if end else []) + own:       # the certificates whose keys verify the pulses written
-        used.update(check_pulse(p, keys) for p in (e.get("header"), e.get("before"), e.get("after")) if p)
+        for p in (e.get("header"), e.get("before"), e.get("after")):
+            if p:
+                used.add(check_pulse(p, keys))
+                written.add((p["chainIndex"], p["pulseIndex"]))
     made = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     head = {"format": FORMAT, "made_utc": made, "source": source, "first_day": first, "last_day": last,
             "skipped_days": [{"day": d, "reason": skip[d]} for d in sorted(skip)],
+            "corrections": [applied[k] for k in sorted(applied) if k in written],
             "certificates": {cid: certs[cid] for cid in sorted(used)}, "end": end, "empty": own}
     with open(a.out, "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps(head, separators=(",", ":"))[:-1] + ',\n"days":[\n'
@@ -592,22 +652,25 @@ def cmd_days(a):
             r = cert_recs[cid]
             f.write(f"{cid}  served at {r.get('url', source + '/certificate/' + cid)}, fetched "
                     f"{r.get('fetched_utc', made)}\n")
-    print(f"{first} to {last}: {len(entries)} days with a header, {len(empty)} proven empty, {len(skip)} skipped; "
-          f"{len(used)} certificates -> {a.out}, {a.certs_out}")
+    print(f"{first} to {last}: {len(entries)} days with a header, {len(empty)} proven empty, {len(skip)} skipped, "
+          f"{len(head['corrections'])} pulses held as NIST signed them; {len(used)} certificates -> {a.out}, "
+          f"{a.certs_out}")
     if first != FIRST_DAY.isoformat():
         print(f"note: this is a partial copy (it starts on {first}, not {FIRST_DAY}); verify refuses it without "
               f"--partial")
-    check_days_file(a.out, read_certs_list(a.certs_out), quiet=True, partial_ok=True)
+    check_days_file(a.out, read_certs_list(a.certs_out), quiet=True, partial_ok=True,
+                    skips_list=read_skip_file(skip_file) if skip_file and not a.skip_day else None,
+                    corrections_list=corrections if corr_file else None)
     print(f"re-read and verified offline against {a.certs_out}: OK")
 
 
 # ---- verify ----
 MALFORMED = (KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError, RecursionError)
-DOC_KEYS = {"format", "made_utc", "source", "first_day", "last_day", "skipped_days", "certificates", "end", "empty",
-            "days"}
+DOC_KEYS = {"format", "made_utc", "source", "first_day", "last_day", "skipped_days", "corrections", "certificates",
+            "end", "empty", "days"}
 
 
-def check_days_file(path, certs_list=None, quiet=False, partial_ok=False):
+def check_days_file(path, certs_list=None, quiet=False, partial_ok=False, skips_list=None, corrections_list=None):
     """Every pulse verifies (CONVENTION_v3 section 5), and the copy is complete: from first_day to last_day each day
     is held with its header, proven empty by the next held day's "before" pulse (or by "end" after the last one),
     or listed in skipped_days. Returns {day: 16-bit header}."""
@@ -617,14 +680,14 @@ def check_days_file(path, certs_list=None, quiet=False, partial_ok=False):
             or not isinstance(doc["days"], list):
         raise nv.Invalid("not a NIST days file (format v2)")
     try:
-        return _check_days_doc(doc, certs_list, quiet, partial_ok, path)
+        return _check_days_doc(doc, certs_list, quiet, partial_ok, path, skips_list, corrections_list)
     except nv.Invalid:
         raise
     except MALFORMED as e:
         raise nv.Invalid(f"malformed days file: {e!r}") from None
 
 
-def _check_days_doc(doc, certs_list, quiet, partial_ok, path):
+def _check_days_doc(doc, certs_list, quiet, partial_ok, path, skips_list=None, corrections_list=None):
     keys = keys_from(doc["certificates"], certs_list)
     first, last = doc["first_day"], doc["last_day"]
     if not (isinstance(first, str) and DAY.fullmatch(first) and isinstance(last, str) and DAY.fullmatch(last)
@@ -682,6 +745,30 @@ def _check_days_doc(doc, certs_list, quiet, partial_ok, path):
     if hidden:
         raise nv.Invalid(f"{len(hidden)} days before a skipped day are neither held nor proven empty (the copy is "
                          f"incomplete): {', '.join(hidden[:10])}")
+    if skips_list is not None:              # the skips must be exactly the pinned list's, within the copy's range
+        want = {d: why for d, why in skips_list.items() if first <= d <= last}
+        if want != skipped:
+            diff = sorted(set(want.items()) ^ set(skipped.items()))
+            raise nv.Invalid(f"the skipped days are not the pinned skip list's (first difference: {diff[0][0]})")
+    held = {}
+    for e in doc["days"] + ([doc["end"]] if doc["end"] else []) + doc["empty"]:
+        for p in (e.get("header"), e.get("before"), e.get("after")):
+            if p:
+                held[(p["chainIndex"], p["pulseIndex"])] = p
+    if not isinstance(doc["corrections"], list):
+        raise nv.Invalid("'corrections' malformed")
+    for c in doc["corrections"]:
+        if not isinstance(c, dict) or set(c) != {"chainIndex", "pulseIndex", "field", "served"}:
+            raise nv.Invalid("'corrections' entry malformed")
+        key = (c["chainIndex"], c["pulseIndex"])
+        p = held.get(key)
+        lv = [x for x in p["listValues"] if x.get("type") == c["field"]] if p else []
+        if not lv or lv[0]["value"].lower() == str(c["served"]).lower():
+            raise nv.Invalid(f"correction of pulse {key}: the pulse is not held, or holds the served value")
+        if corrections_list is not None and (corrections_list.get(key) is None or corrections_list[key][:2] !=
+                                             (c["field"], str(c["served"]).lower())
+                                             or corrections_list[key][2] != lv[0]["value"].lower()):
+            raise nv.Invalid(f"correction of pulse {key} is not the pinned correction list's")
     empty = len(date_range(first, last)) - len(headers) - len(skipped)
     made = doc["made_utc"]
     if not quiet:
@@ -689,6 +776,10 @@ def _check_days_doc(doc, certs_list, quiet, partial_ok, path):
               f"proven empty, {len(skipped)} skipped")
         for d, why in sorted(skipped.items()):
             print(f"  skipped {d}: {why or '(no reason given)'}")
+        if doc["corrections"]:
+            c = doc["corrections"]
+            print(f"  {len(c)} pulses held as NIST signed them, their {c[0]['field']} value restored "
+                  f"(pulses {c[0]['chainIndex']}/{c[0]['pulseIndex']} to {c[-1]['chainIndex']}/{c[-1]['pulseIndex']})")
         if isinstance(made, str) and DAY.match(made[:10]) and last < prev_day(made[:10]):
             print(f"  WARNING: the copy says it was made on {made[:10]} but ends on {last}; v3 section 7 asks a copy "
                   f"to hold every day to its date (check last_day against the copy's timestamp)")
@@ -765,7 +856,13 @@ def cmd_verify(a):
                      f"there), or --no-certs for a self-check")
         listed = read_certs_list(path)
         print(f"certificates checked against {path} ({len(listed)} listed)")
-    headers = check_days_file(a.file, listed, partial_ok=a.partial)
+    try:
+        skips = read_skip_file(a.skips or DEFAULT_SKIPS)
+        corrections = read_corrections(a.corrections or DEFAULT_CORRECTIONS)
+    except OSError as e:
+        sys.exit(f"cannot read the pinned skip or correction list: {e}")
+    print(f"skips checked against {a.skips or DEFAULT_SKIPS}, corrections against {a.corrections or DEFAULT_CORRECTIONS}")
+    headers = check_days_file(a.file, listed, partial_ok=a.partial, skips_list=skips, corrections_list=corrections)
     if a.headers:
         for d, h in sorted(headers.items()):
             print(d, h)
@@ -789,8 +886,10 @@ def main(argv=None):
     d.add_argument("--certs-out", default="nist_certs.txt")
     d.add_argument("--skip-day", action="append", metavar="DAY[=REASON]", help="leave a day out (repeatable); "
                    "recorded in the days file and shown by verify")
-    d.add_argument("--skip-file", metavar="FILE", help="days to leave out, one per line with its reason (for the "
-                   "project's copies: NIST_SKIPS_v1.txt)")
+    d.add_argument("--skip-file", metavar="FILE", help="days to leave out, one per line with its reason (default: "
+                   "NIST_SKIPS_v1.txt next to this tool)")
+    d.add_argument("--corrections", metavar="FILE", help="pulses to hold as NIST signed them (default: "
+                   "NIST_CORRECTIONS_v1.txt next to this tool)")
     v = sub.add_parser("verify")
     v.add_argument("file")
     v.add_argument("--certs", metavar="CERTS_TXT", help="the certificate list (default: copies/CERTS.txt next to "
@@ -798,6 +897,10 @@ def main(argv=None):
     v.add_argument("--no-certs", action="store_true", help="self-check only: do not check certificates against a "
                    "list (not the v3 check)")
     v.add_argument("--partial", action="store_true", help="accept a copy that starts after the beacon's first day")
+    v.add_argument("--skips", metavar="FILE", help="the pinned skip list (default: NIST_SKIPS_v1.txt next to this "
+                   "tool); the copy's skips must be exactly its days and reasons within the copy's range")
+    v.add_argument("--corrections", metavar="FILE", help="the pinned correction list (default: "
+                   "NIST_CORRECTIONS_v1.txt next to this tool)")
     v.add_argument("--headers", action="store_true", help="print each day's 16-bit header")
     v.add_argument("--compare", metavar="NIST_DAILY_JSONL", help="also compare with run 4's nist_daily.jsonl")
     a = ap.parse_args(argv)

@@ -7,58 +7,63 @@ https://beacon.nist.gov/beacon/2.0 on 17 Dec 2026), and how section 5 (iii) appl
 
 1. Pulses signed with the key of a certificate other than the one they name
    Every pulse the project holds from 2026-09-03T23:59 (chain 2 pulse 1925905) to 2026-10-23T00:00 (chain 2
-   pulse 1995243), 100 pulses, names certificate
+   pulse 1995243), 100 pulses for the 50 days 2026-09-04 to 2026-10-23, names certificate
      87f27f431da3f584af6007fe045df13aaa81d831f335b6ee73f6334768f32d3ae10491e669b93a43e548b20370a6526c3def99643c25d8ad7bf5df95a3c2b45d
-   which holds a 2048-bit RSA key, while its signature is 4096 bits long and verifies with the key of certificate
+   which holds a 2048-bit RSA key and states validity from 2026-09-03, while its signature is 4096 bits long
+   and verifies with the key of certificate
      5b6386e6ac8a993bac8d99d6549deda44af82f2fa4a0e9c0025b6474ab0cbfcab67bfff264fda41aac003b0c9ee7fb77d2938dc0f286fb73cc8fa79864ec0c18
-   NIST's later pulses name that certificate. The outputValue of each of these pulses is correct. The pulses
-   held just before (2026-09-03T00:00, pulse 1924476) and just after (2026-10-23T23:59, pulse 1996676) are
-   signed by the certificate they name.
+   which states validity from 2026-10-21 (so after 47 of those 50 days) and which NIST's later pulses name. The
+   outputValue of each of these pulses is correct. The pulses held just before (2026-09-03T00:00, pulse
+   1924476) and just after (2026-10-23T23:59, pulse 1996676) are signed by the certificate they name.
    Section 5 (iii) requires that a pulse's signature verify against a certificate the copy holds whose SHA-512
    is listed in capsule/copies/CERTS.txt. It does not require the certificate the pulse names, and it does not
-   consult when a certificate was valid ("whether or not that certificate has since expired"); the project
-   never reads validity dates. These pulses therefore pass. The project's tool tries the certificate a pulse
-   names first, then each other certificate the copy holds.
+   consult when a certificate is valid ("whether or not that certificate has since expired"); the project never
+   reads validity dates, before or after. These pulses therefore pass. The project's tool tries the certificate a
+   pulse names first, then each other certificate the copy holds.
 
-2. Pulses whose served content does not match their signature (25 Oct to 1 Nov 2022)
+2. Pulses served with a wrong "month" value (25 Oct to 1 Nov 2022)
    NIST's beacon served no pulse from 2022-10-15T22:22 (chain 2 pulse 34730) to 2022-10-25T16:33 (chain 2
    pulse 34731). Every pulse the project holds from pulse 34731 to 2022-11-01T00:00 (pulse 43811), 15 pulses,
-   fails in the same way: its signature, opened with the key of the certificate it names
+   is served with, as its "month" list value, the outputValue of pulse 33388 (2022-10-15T00:00). As served, none
+   verifies: the digest inside the signature, opened with the key of the certificate the pulses name
      ed8e1b9745e337e38745a54579d97b21562cb703e44926666a1d6499a9e3399448cdf6b1403ec056314c129910e82b0e8af48c1e062a88828e178dfc82983c2b
-   is a well-formed PKCS#1 v1.5 SHA-512 block, but the digest inside is not SHA-512 of the fields NIST serves,
-   and its outputValue is not SHA-512 of those fields followed by the signature. No other certificate verifies
-   it. Each pulse's "previous" value does equal the outputValue of the pulse before it. The project could not
-   find which field differs: timeStamp (to the minute, 20,000 minutes either way, with statusCode 0 to 7, and
-   to the millisecond, two minutes either way), version, uri, each list value set to zero or to the
-   outputValue of a pulse the project holds, external.statusCode, and certificateId set to each of NIST's
-   certificates were tried. The pulses held just before (pulse 34730) and just after (2022-11-01T23:59, pulse
-   45250) verify normally.
-   These pulses fail section 5 (iii). A copy holding one would fail as a whole, so the copies leave out the days
-   they head (2022-10-25 to 2022-11-01), and the days of the outage (2022-10-16 to 2022-10-24), which held no
-   pulse but can only be proven empty by pulse 34731.
+   is not SHA-512 of the served fields. With the "month" value set to the outputValue of pulse 13228
+   (2022-10-01T00:00), the first pulse of October 2022 and the month value pulse 34730 names, every one of the
+   15 pulses verifies, signature and outputValue alike, under that certificate. So NIST signed that value and
+   serves another. The outputValue, which gives the day's header, and the "previous" value, which links each
+   pulse to the one before, are the same either way. The finding was made by a separate audit commissioned by
+   this project and confirmed by the project on all 15 pulses.
+   The copies hold these 15 pulses as NIST signed them: capsule/NIST_CORRECTIONS_v1.txt gives, for each, the
+   served value and the signed value, and the project's tool restores the signed value only where the served
+   value is exactly the one given. Section 5 (iii) asks that the pulse a copy holds verify against a certificate
+   it holds; each restored pulse does, and the signature itself proves it is what NIST signed, so no value can
+   be restored that NIST did not sign. Each copy lists the pulses it holds restored, and the project's check
+   requires that list to be NIST_CORRECTIONS_v1.txt's.
 
 3. A restart that names no previous pulse (21 Nov 2022)
    NIST's answer for 2022-11-20T00:00 and for 2022-11-21T00:00 is chain 2 pulse 67130, dated
    2022-11-21T14:21:00.000Z, statusCode 2. Its "previous" value is all zeros, with no URI, as only pulse 1 of
-   chain 1 has; pulse 67129 is not available (the beacon answers "Pulse Not Available."). Pulse 67130 also
-   fails as in section 2: its signature opens with the key of certificate ed8e1b97... but does not match the
-   served fields, and its outputValue does not match them either. The last pulse held before it is
+   chain 1 has; pulse 67129 is not available (the beacon answers "Pulse Not Available."). Pulse 67130 does not
+   verify either: the digest inside its signature, opened with the key of certificate ed8e1b97..., is not SHA-512
+   of its served fields, and no change of one list value to the outputValue of any pulse the project holds, or
+   of two list values to those of October and November 2022, makes it verify. The last pulse held before it is
    2022-11-19T00:00 (pulse 66897); the next day's first pulse (2022-11-22T00:00, pulse 67709) and the pulse
    before it (2022-11-21T23:59, pulse 67708) verify normally.
    Section 5 asks for the pulse whose outputValue is the header's "previous" value, dated before the day; no
    pulse has an all-zero outputValue, and pulse 67130 fails section 5 (iii) besides. The copies therefore
    leave out 2022-11-21, and 2022-11-20, which held no pulse but can only be proven empty through pulse 67130.
 
-4. The days left out, and their effect
-   capsule/NIST_SKIPS_v1.txt lists the 19 days, each with its reason: 2022-10-16 to 2022-11-01 and
-   2022-11-20 to 2022-11-21. Its SHA-256 is
-     0f28ca221ce5173449d1bf919cbccb7d26f756affe5300d951879c7556b77c09
-   Of the 3,069 days from 2018-07-23 to 2026-12-16, the project's NIST copy then holds 2,722 days with their
-   header, proves 328 days empty, and leaves out these 19, of which 9 had a header (2022-10-25 to 2022-11-01,
-   and 2022-11-21). Run 4 of CONVENTION_v2.txt did not check signatures, so it took those days' headers; the
-   copy's comparison with run 4 lists them as expected differences.
+4. Effect
+   capsule/NIST_SKIPS_v1.txt lists the 2 days left out, each with its reason; its SHA-256 is
+     6525115a122002a856f7865eba47bbcf2772ac9474a4a8e6810580428946c41b
+   capsule/NIST_CORRECTIONS_v1.txt lists the 15 pulses held as NIST signed them; its SHA-256 is
+     9103c8f12986957093c66f20dd38848a8d440197a3b0e4eea1a26ad5e103ce89
+   Of the 3,069 days from 2018-07-23 to 2026-12-16, the project's NIST copy then holds 2,730 days with their
+   header, proves 337 days empty, and leaves out 2, of which 1 had a header (2022-11-21). Run 4 of
+   CONVENTION_v2.txt did not check signatures, so it took that day's header; the copy's comparison with run 4
+   lists it as an expected difference.
    Section 7 asks a copy to hold every day from the archive's first; a day whose pulses fail section 5 (iii)
-   cannot be held without failing the copy, so these days are left out and recorded instead. All of this
+   cannot be held without failing the copy, so these 2 days are left out and recorded instead. All of this
    follows from what NIST served, checked before D2030, B2030 and the key exist, so it cannot favour any result.
 
 5. Evidence
@@ -71,6 +76,6 @@ https://beacon.nist.gov/beacon/2.0 on 17 Dec 2026), and how section 5 (iii) appl
      35708ae04a3c444f138cbf032e0d58367b5eba4ba77cbc8220fbaa45a8c5efbe  chain2_pulse67129_answer.txt
      461ca2dc2cab42f6b67994022d70efeb415def9edff96e332b532673afdc0d02  chain2_pulse67130.json
    The certificate and pulse 67130 are byte for byte as NIST served them; the other four pulses are NIST's
-   fields as held in the project's download, written out again. The certificates ed8e1b97... and 5b6386e6...
-   are in capsule/testdata/nist/ (NIST_NOTE_v1.txt). capsule/test_nist_copy.py checks every claim of sections
-   1 to 3 on these files.
+   fields as served and held in the project's download, written out again (pulse 34731 with its served month
+   value). The certificates ed8e1b97... and 5b6386e6... are in capsule/testdata/nist/ (NIST_NOTE_v1.txt).
+   capsule/test_nist_copy.py checks the claims of sections 1 to 3 on these files.
