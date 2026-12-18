@@ -35,10 +35,11 @@ https://beacon.nist.gov/beacon/2.0 on 17 Dec 2026), and how section 5 (iii) appl
    this project and confirmed by the project on all 15 pulses.
    The copies hold these 15 pulses as NIST signed them: capsule/NIST_CORRECTIONS_v1.txt gives, for each, the
    served value and the signed value, and the project's tool restores the signed value only where the served
-   value is exactly the one given. Section 5 (iii) asks that the pulse a copy holds verify against a certificate
-   it holds; each restored pulse does, and the signature itself proves it is what NIST signed, so no value can
-   be restored that NIST did not sign. Each copy lists the pulses it holds restored, and the project's check
-   requires that list to be NIST_CORRECTIONS_v1.txt's.
+   value is exactly the one given. The list value's URI, which is not signed, is left as served. Section 5
+   (iii) asks that the pulse a copy holds verify against a certificate it holds; each restored pulse does, and
+   the signature itself proves it is what NIST signed, so no value can be restored that NIST did not sign.
+   Each copy lists the pulses it holds restored, and the project's check requires that list to be
+   NIST_CORRECTIONS_v1.txt's.
 
 3. A restart that names no previous pulse (21 Nov 2022)
    NIST's answer for 2022-11-20T00:00 and for 2022-11-21T00:00 is chain 2 pulse 67130, dated

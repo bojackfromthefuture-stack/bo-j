@@ -459,7 +459,7 @@ def edited(built, tmp_path, edit):
     (lambda d, b: d.__setitem__("last_day", "2018-07-30"), "'end' is missing"),
     (lambda d, b: d.__setitem__("first_day", "2018-07-24"), "partial copy"),
     (lambda d, b: d["skipped_days"].append({"day": "2018-07-24", "reason": "x"}), "skipped"),
-    (lambda d, b: d.pop("end"), "format v2"),
+    (lambda d, b: d.pop("end"), "not a NIST days file"),
     (lambda d, b: d["days"][2]["header"].__setitem__("pulseIndex", 99), "verifies against no certificate"),
 ])
 def test_tampered_days_file(built, tmp_path, edit, match):
@@ -1160,3 +1160,44 @@ def test_served_value_differs_end_to_end(tmp_path, fast, capsys):
     assert "1 pulses held as NIST signed them" in capsys.readouterr().out
     with pytest.raises(SystemExit, match="not the pinned correction list"):
         cn.main(["verify", str(out), "--certs", str(certs), "--corrections", str(none)])
+
+
+def test_every_restored_pulse_must_be_recorded(tmp_path, fast, capsys):
+    """L1 (re-review of cd95a96): a copy cannot hold a restored pulse without recording it, or record it twice;
+    verify prints the lists' SHA-256 and flags lists other than the pinned ones (L3)."""
+    b = genesis_beacon(42)
+    wrong = copy.deepcopy(b.pulses[3])
+    signed_month = wrong["listValues"][3]["value"]
+    wrong["listValues"][3]["value"] = "EE" * 64
+    b.pulses = b.pulses[:3] + [wrong] + b.pulses[4:]
+    api = StandIn(b)
+    raw = tmp_path / "raw"
+    try:
+        cn.main(["fetch", "--raw", str(raw), "--base-url", api.url, "--delay", "0", "--first", "2018-07-23",
+                 "--last", "2018-07-28"])
+    finally:
+        api.close()
+    out, certs, corr = tmp_path / "d.json", tmp_path / "c.txt", tmp_path / "corr.txt"
+    corr.write_text(f"1 4 month {'EE' * 64} {signed_month}\n", encoding="utf-8")
+    cn.main(["days", "--raw", str(raw), "--out", str(out), "--certs-out", str(certs), "--corrections", str(corr)])
+    doc = json.loads(out.read_text(encoding="utf-8"))
+    for edit, match in ((lambda d: d.__setitem__("corrections", []), "does not record the correction"),
+                        (lambda d: d["corrections"].append(d["corrections"][0]), "recorded twice")):
+        bad = copy.deepcopy(doc)
+        edit(bad)
+        out.write_text(json.dumps(bad), encoding="utf-8")
+        with pytest.raises(SystemExit, match=match):
+            cn.main(["verify", str(out), "--certs", str(certs), "--corrections", str(corr)])
+    out.write_text(json.dumps(doc), encoding="utf-8")
+    capsys.readouterr()
+    cn.main(["verify", str(out), "--certs", str(certs), "--corrections", str(corr)])
+    text = capsys.readouterr().out
+    assert f"SHA-256 {hashlib.sha256(corr.read_bytes()).hexdigest()}" in text
+    assert "WARNING: this is not the NIST_CORRECTIONS_v1.txt that NIST_NOTE_v1_A.txt pins" in text
+    assert "WARNING: this is not the NIST_SKIPS_v1.txt" not in text          # the default list is the pinned one
+
+
+def test_pinned_list_hashes_match_note_a():
+    note = (HERE / "NIST_NOTE_v1_A.txt").read_text(encoding="ascii")
+    for name, h in cn.PINNED_LISTS.items():
+        assert h in note and hashlib.sha256((HERE / name).read_bytes()).hexdigest() == h

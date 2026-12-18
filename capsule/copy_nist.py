@@ -27,6 +27,7 @@ deployed one, which differs from the 2019 draft NISTIR 8213: see NIST_NOTE_v1.tx
 """
 import argparse
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -491,6 +492,18 @@ CORRECTION_LINE = re.compile(r"([1-9][0-9]{0,5}) ([1-9][0-9]{0,9}) (previous|hou
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_SKIPS = os.path.join(HERE, "NIST_SKIPS_v1.txt")
 DEFAULT_CORRECTIONS = os.path.join(HERE, "NIST_CORRECTIONS_v1.txt")
+PINNED_LISTS = {                                       # the SHA-256 NIST_NOTE_v1_A.txt section 4 gives
+    "NIST_SKIPS_v1.txt": "6525115a122002a856f7865eba47bbcf2772ac9474a4a8e6810580428946c41b",
+    "NIST_CORRECTIONS_v1.txt": "9103c8f12986957093c66f20dd38848a8d440197a3b0e4eea1a26ad5e103ce89"}
+
+
+def list_fingerprint(path, pinned_name):
+    """A line naming the list's SHA-256, flagged when it is not the one NIST_NOTE_v1_A.txt pins."""
+    with open(path, "rb") as f:
+        h = hashlib.sha256(f.read()).hexdigest()
+    pinned = PINNED_LISTS[pinned_name]
+    return (f"  {path}: SHA-256 {h}" + ("" if h == pinned else
+            f"\n  WARNING: this is not the {pinned_name} that NIST_NOTE_v1_A.txt pins ({pinned[:16]}...)"))
 
 
 def read_corrections(path):
@@ -678,7 +691,7 @@ def check_days_file(path, certs_list=None, quiet=False, partial_ok=False, skips_
         doc = nv.loads(f.read())
     if not isinstance(doc, dict) or doc.get("format") != FORMAT or set(doc) != DOC_KEYS \
             or not isinstance(doc["days"], list):
-        raise nv.Invalid("not a NIST days file (format v2)")
+        raise nv.Invalid(f"not a NIST days file ({FORMAT})")
     try:
         return _check_days_doc(doc, certs_list, quiet, partial_ok, path, skips_list, corrections_list)
     except nv.Invalid:
@@ -757,10 +770,14 @@ def _check_days_doc(doc, certs_list, quiet, partial_ok, path, skips_list=None, c
                 held[(p["chainIndex"], p["pulseIndex"])] = p
     if not isinstance(doc["corrections"], list):
         raise nv.Invalid("'corrections' malformed")
+    recorded = set()
     for c in doc["corrections"]:
         if not isinstance(c, dict) or set(c) != {"chainIndex", "pulseIndex", "field", "served"}:
             raise nv.Invalid("'corrections' entry malformed")
         key = (c["chainIndex"], c["pulseIndex"])
+        if key in recorded:
+            raise nv.Invalid(f"correction of pulse {key} is recorded twice")
+        recorded.add(key)
         p = held.get(key)
         lv = [x for x in p["listValues"] if x.get("type") == c["field"]] if p else []
         if not lv or lv[0]["value"].lower() == str(c["served"]).lower():
@@ -769,6 +786,13 @@ def _check_days_doc(doc, certs_list, quiet, partial_ok, path, skips_list=None, c
                                              (c["field"], str(c["served"]).lower())
                                              or corrections_list[key][2] != lv[0]["value"].lower()):
             raise nv.Invalid(f"correction of pulse {key} is not the pinned correction list's")
+    if corrections_list is not None:        # every held pulse that holds a pinned signed value must say so
+        for key, (field, served, signed) in corrections_list.items():
+            p = held.get(key)
+            lv = [x for x in p["listValues"] if x.get("type") == field] if p else []
+            if lv and lv[0]["value"].lower() == signed and key not in recorded:
+                raise nv.Invalid(f"pulse {key} is held with its {field} value restored, but the copy does not "
+                                 f"record the correction")
     empty = len(date_range(first, last)) - len(headers) - len(skipped)
     made = doc["made_utc"]
     if not quiet:
@@ -861,7 +885,9 @@ def cmd_verify(a):
         corrections = read_corrections(a.corrections or DEFAULT_CORRECTIONS)
     except OSError as e:
         sys.exit(f"cannot read the pinned skip or correction list: {e}")
-    print(f"skips checked against {a.skips or DEFAULT_SKIPS}, corrections against {a.corrections or DEFAULT_CORRECTIONS}")
+    print("skips and corrections checked against:")
+    print(list_fingerprint(a.skips or DEFAULT_SKIPS, "NIST_SKIPS_v1.txt"))
+    print(list_fingerprint(a.corrections or DEFAULT_CORRECTIONS, "NIST_CORRECTIONS_v1.txt"))
     headers = check_days_file(a.file, listed, partial_ok=a.partial, skips_list=skips, corrections_list=corrections)
     if a.headers:
         for d, h in sorted(headers.items()):
