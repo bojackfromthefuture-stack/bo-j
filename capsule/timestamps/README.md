@@ -14,17 +14,24 @@ younger than that block. Only the fingerprints were sent to the calendars, never
 | `CURBY_NOTE_v1_A.txt.ots` | `capsule/CURBY_NOTE_v1_A.txt` | `7fd48bff207ef9edd17f41a5adf019b43240fd31cf996d305485bfc8d0c3df6e` |
 | `CURBY_NOTE_v1_B.txt.ots` | `capsule/CURBY_NOTE_v1_B.txt` | `fea197748fd2c1ca69d0c62f59fa7f74994f3732350a460b08d6f6cd4655e6df` |
 | `letter_MANIFEST.txt.ots` | `capsule/letter/MANIFEST.txt` (whose SHA-256 is `LETTER`) | `367918c233d67de3951bb4861a9e0a0e888cab486b46b1fab6e17699e1b199cf` |
+| `NIST_NOTE_v1.txt.ots` | `capsule/NIST_NOTE_v1.txt` | `e0d07157aaa6687a0c57255e522e291c7dbb75ace8fad652ba653c048590dc34` |
 
 The letter's `MANIFEST.txt` lists the SHA-256 of the letter, its licence and the three drawings, so its proof covers
 all of them.
 
-**Status: complete.** Submitted on 14 December 2026 (about 13:28 UTC) and upgraded on 15 December 2026. Every
-proof is committed in Bitcoin block **980149** (hash
+**Status: complete.** The first eight proofs were submitted on 14 December 2026 (about 13:28 UTC) and upgraded on
+15 December 2026. Each of them is committed in Bitcoin block **980149** (hash
 `000000000000000000009485c08ac05a175854c4603521587d3c22de0d4f539b`, merkle root
 `b1f7f279c11212f9a52d90679225d51c66038617c272bc27ba522aa9a419324b`, mined 2026-12-14 14:54:56 UTC), through the
 calendar finney.calendar.eternitywall.com. So each file existed, with exactly the SHA-256 above, before that block.
 The proofs also keep a pending entry for alice.btc.calendar.opentimestamps.org, which did not answer in time during the
 upgrade; a later `ots upgrade` may add a second Bitcoin attestation, which changes nothing above.
+
+`NIST_NOTE_v1.txt.ots` was submitted on 17 December 2026 and upgraded on 18 December 2026. It is committed in Bitcoin
+block **980577** (hash `00000000000000000001e62897b7ce5b168ed1afd3459713eaf6c6c0b08c80b4`, merkle root
+`7662461c26523b708740718850f4261a7473ba8c57433687a77c7222614a021d`, mined 2026-12-17 19:56:54 UTC), through the
+calendar btc.calendar.catallaxy.com. So NIST_NOTE_v1.txt, and the tool and samples whose SHA-256 it pins, existed
+before that block. The proof keeps pending entries for the other three calendars, which did not answer in time.
 
 **To verify** with `pip install opentimestamps-client`, from the `capsule` folder (checking the Bitcoin attestation
 needs access to Bitcoin block headers, for example a local Bitcoin node; opentimestamps.org also verifies a file and its
@@ -33,10 +40,11 @@ proof in the browser):
 ```sh
 ots verify -f CONVENTION_v3.txt timestamps/CONVENTION_v3.txt.ots
 ots verify -f letter/MANIFEST.txt timestamps/letter_MANIFEST.txt.ots
+ots verify -f NIST_NOTE_v1.txt timestamps/NIST_NOTE_v1.txt.ots
 ```
 
 `ots info timestamps/<proof>.ots` shows the file fingerprint a proof commits to without needing the network;
-`test_timestamps.py` checks all eight against the files.
+`test_timestamps.py` checks all nine against the files and the block each names.
 
 These proofs date the rules. They are separate from the copies of the archives that CONVENTION_v3.txt section 5
 requires, which are listed in `copies/INDEX.txt` once made.
