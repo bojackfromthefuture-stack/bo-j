@@ -13,7 +13,20 @@ PROOFS = {
     "CURBY_NOTE_v1_A.txt.ots": "CURBY_NOTE_v1_A.txt",
     "CURBY_NOTE_v1_B.txt.ots": "CURBY_NOTE_v1_B.txt",
     "letter_MANIFEST.txt.ots": "letter/MANIFEST.txt",
+    "NIST_NOTE_v1.txt.ots": "NIST_NOTE_v1.txt",
 }
+BLOCK = {proof: 980149 for proof in PROOFS}      # the Bitcoin block each proof's completed attestation names
+BLOCK["NIST_NOTE_v1.txt.ots"] = 980577
+
+
+def varint(n):
+    """n as an unsigned LEB128 varint, as OpenTimestamps writes a block height."""
+    out = bytearray()
+    while True:
+        b, n = n & 0x7f, n >> 7
+        out.append(b | (0x80 if n else 0))
+        if not n:
+            return bytes(out)
 
 
 def test_every_proof_commits_to_its_file():
@@ -34,12 +47,14 @@ def test_readme_lists_the_same_fingerprints():
         assert hashlib.sha256((HERE / target).read_bytes()).hexdigest() in readme, target
 
 
-def test_every_proof_is_anchored_in_block_980149():
+def test_every_proof_is_anchored_in_its_block():
     # the attestation tag of BitcoinBlockHeaderAttestation, followed by its payload (varint length, varint height)
     tag = bytes.fromhex("0588960d73d71901")
-    height = bytes([0xb5, 0xe9, 0x3b])          # 980149 as an unsigned LEB128 varint
+    assert varint(980149) == bytes([0xb5, 0xe9, 0x3b])
     for proof in PROOFS:
+        height = varint(BLOCK[proof])
         data = (HERE / "timestamps" / proof).read_bytes()
         i = data.find(tag)
         assert i > 0, proof
-        assert data[i + 8] == len(height) and data[i + 9:i + 12] == height, proof
+        assert data[i + 8] == len(height) and data[i + 9:i + 9 + len(height)] == height, proof
+        assert data.find(tag, i + 1) == -1, proof              # one completed attestation, in that block
