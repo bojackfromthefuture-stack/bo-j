@@ -15,6 +15,7 @@ younger than that block. Only the fingerprints were sent to the calendars, never
 | `CURBY_NOTE_v1_B.txt.ots` | `capsule/CURBY_NOTE_v1_B.txt` | `fea197748fd2c1ca69d0c62f59fa7f74994f3732350a460b08d6f6cd4655e6df` |
 | `letter_MANIFEST.txt.ots` | `capsule/letter/MANIFEST.txt` (whose SHA-256 is `LETTER`) | `367918c233d67de3951bb4861a9e0a0e888cab486b46b1fab6e17699e1b199cf` |
 | `NIST_NOTE_v1.txt.ots` | `capsule/NIST_NOTE_v1.txt` | `e0d07157aaa6687a0c57255e522e291c7dbb75ace8fad652ba653c048590dc34` |
+| `NIST_NOTE_v1_A.txt.ots` | `capsule/NIST_NOTE_v1_A.txt` | `9914dfa8b353bb40310bf00e3d411a794bb7d5f1c0f678dd5b75ffd94bfd7834` |
 
 The letter's `MANIFEST.txt` lists the SHA-256 of the letter, its licence and the three drawings, so its proof covers
 all of them.
@@ -33,6 +34,18 @@ block **980577** (hash `00000000000000000001e62897b7ce5b168ed1afd3459713eaf6c6c0
 calendar btc.calendar.catallaxy.com. So NIST_NOTE_v1.txt, and the tool and samples whose SHA-256 it pins, existed
 before that block. The proof keeps pending entries for the other three calendars, which did not answer in time.
 
+`NIST_NOTE_v1_A.txt.ots` was submitted on 18 December 2026 and upgraded on 20 December 2026. It holds three Bitcoin
+attestations, each through a different calendar:
+
+| Block | Hash | Merkle root | Mined (UTC) | Calendar |
+|---|---|---|---|---|
+| **980710** | `00000000000000000000076d7e8bf117fb6da45aeca1426fdf07f531080b2029` | `4b2408bc786cbd1303e25902d0d4d70f313243e831e53f8b6d1f47329e98c3cc` | 2026-12-18 21:03:52 | btc.calendar.catallaxy.com |
+| 980711 | `0000000000000000000151bc5eaed8a37e87606c90ecbc88d46d35ca6a16b42f` | `023fa4b3926647da9784bc5e5c2d5c6a495e972bccf1c35c4787626bc1361ecf` | 2026-12-18 21:22:22 | alice.btc.calendar.opentimestamps.org |
+| 980715 | `000000000000000000019e2e8baf6b5d170ed3d146c1b0b163f8595f3716a19b` | `57bfd5695ef8e33fdb49a3654a5457595cf7cfb008af5dd0f7bf14302b613396` | 2026-12-18 21:59:43 | bob.btc.calendar.opentimestamps.org |
+
+So NIST_NOTE_v1_A.txt, and the two lists whose SHA-256 it gives, existed before block 980710. The proof keeps a
+pending entry for finney.calendar.eternitywall.com, which could not be reached during the upgrade.
+
 **To verify** with `pip install opentimestamps-client`, from the `capsule` folder (checking the Bitcoin attestation
 needs access to Bitcoin block headers, for example a local Bitcoin node; opentimestamps.org also verifies a file and its
 proof in the browser):
@@ -41,10 +54,11 @@ proof in the browser):
 ots verify -f CONVENTION_v3.txt timestamps/CONVENTION_v3.txt.ots
 ots verify -f letter/MANIFEST.txt timestamps/letter_MANIFEST.txt.ots
 ots verify -f NIST_NOTE_v1.txt timestamps/NIST_NOTE_v1.txt.ots
+ots verify -f NIST_NOTE_v1_A.txt timestamps/NIST_NOTE_v1_A.txt.ots
 ```
 
 `ots info timestamps/<proof>.ots` shows the file fingerprint a proof commits to without needing the network;
-`test_timestamps.py` checks all nine against the files and the block each names.
+`test_timestamps.py` checks all ten against the files and the blocks each names.
 
 These proofs date the rules. They are separate from the copies of the archives that CONVENTION_v3.txt section 5
 requires, which are listed in `copies/INDEX.txt` once made.
