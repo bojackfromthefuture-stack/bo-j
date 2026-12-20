@@ -1,0 +1,3 @@
+# Copies counted by CONVENTION_v3.txt section 5. Each line: the SHA-256 of a copy, two spaces, its path inside
+# capsule/copies/. A copy is added here only in the same commit as its completed OpenTimestamps proof, which sits
+# next to it as <copy>.ots (section 7). Lines starting with # are comments. check_copies.py checks this file.

@@ -20,3 +20,6 @@ capsule/testdata/nist_anomalies/* -text
 capsule/NIST_NOTE_v1_A.txt -text
 capsule/NIST_SKIPS_v1.txt -text
 capsule/NIST_CORRECTIONS_v1.txt -text
+capsule/copies/** -text
+capsule/copies/**/*.ots binary
+capsule/check_copies.py -text
