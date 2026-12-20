@@ -14,9 +14,11 @@ PROOFS = {
     "CURBY_NOTE_v1_B.txt.ots": "CURBY_NOTE_v1_B.txt",
     "letter_MANIFEST.txt.ots": "letter/MANIFEST.txt",
     "NIST_NOTE_v1.txt.ots": "NIST_NOTE_v1.txt",
+    "NIST_NOTE_v1_A.txt.ots": "NIST_NOTE_v1_A.txt",
 }
-BLOCK = {proof: 980149 for proof in PROOFS}      # the Bitcoin block each proof's completed attestation names
-BLOCK["NIST_NOTE_v1.txt.ots"] = 980577
+BLOCKS = {proof: [980149] for proof in PROOFS}   # the Bitcoin blocks the proof's completed attestations name, in order
+BLOCKS["NIST_NOTE_v1.txt.ots"] = [980577]
+BLOCKS["NIST_NOTE_v1_A.txt.ots"] = [980711, 980715, 980710]
 
 
 def varint(n):
@@ -52,9 +54,10 @@ def test_every_proof_is_anchored_in_its_block():
     tag = bytes.fromhex("0588960d73d71901")
     assert varint(980149) == bytes([0xb5, 0xe9, 0x3b])
     for proof in PROOFS:
-        height = varint(BLOCK[proof])
         data = (HERE / "timestamps" / proof).read_bytes()
-        i = data.find(tag)
-        assert i > 0, proof
-        assert data[i + 8] == len(height) and data[i + 9:i + 9 + len(height)] == height, proof
-        assert data.find(tag, i + 1) == -1, proof              # one completed attestation, in that block
+        found, i = [], data.find(tag)
+        while i != -1:
+            n = data[i + 8]
+            found.append(data[i + 9:i + 9 + n])
+            i = data.find(tag, i + 1)
+        assert found == [varint(h) for h in BLOCKS[proof]], proof
