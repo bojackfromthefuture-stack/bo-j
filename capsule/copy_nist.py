@@ -291,7 +291,7 @@ def cmd_fetch(a):
         drop_partial_line(path)
     today = dt.datetime.now(dt.timezone.utc).date()
     first = dt.date.fromisoformat(a.first) if a.first else FIRST_DAY
-    last = dt.date.fromisoformat(a.last) if a.last else today - dt.timedelta(1)
+    last = dt.date.fromisoformat(a.last) if a.last else today      # today is saved once its first pulse is out
     if first < FIRST_DAY:
         sys.exit(f"Beacon 2.0 begins on {FIRST_DAY}; choose a later --first")
     if last > today:
@@ -817,7 +817,7 @@ def _check_days_doc(doc, certs_list, quiet, partial_ok, path, skips_list=None, c
             c = doc["corrections"]
             print(f"  {len(c)} pulses held as NIST signed them, their {c[0]['field']} value restored "
                   f"(pulses {c[0]['chainIndex']}/{c[0]['pulseIndex']} to {c[-1]['chainIndex']}/{c[-1]['pulseIndex']})")
-        if isinstance(made, str) and DAY.match(made[:10]) and last < prev_day(made[:10]):
+        if isinstance(made, str) and DAY.match(made[:10]) and last < made[:10]:
             print(f"  WARNING: the copy says it was made on {made[:10]} but ends on {last}; v3 section 7 asks a copy "
                   f"to hold every day to its date (check last_day against the copy's timestamp)")
     return headers
@@ -915,7 +915,7 @@ def main(argv=None):
     f = sub.add_parser("fetch")
     f.add_argument("--raw", default="nist_raw")
     f.add_argument("--first", help=f"first UTC day, YYYY-MM-DD (default and earliest {FIRST_DAY})")
-    f.add_argument("--last", help="last UTC day, YYYY-MM-DD (default yesterday; today is allowed, and is saved only "
+    f.add_argument("--last", help="last UTC day, YYYY-MM-DD (default today, which is saved only "
                    "once its first pulse is out)")
     f.add_argument("--delay", type=float, default=0.2, help="seconds between requests (be polite)")
     f.add_argument("--base-url", default=BASE_URL)

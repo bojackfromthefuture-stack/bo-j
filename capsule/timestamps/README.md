@@ -57,8 +57,10 @@ ots verify -f NIST_NOTE_v1.txt timestamps/NIST_NOTE_v1.txt.ots
 ots verify -f NIST_NOTE_v1_A.txt timestamps/NIST_NOTE_v1_A.txt.ots
 ```
 
-`ots info timestamps/<proof>.ots` shows the file fingerprint a proof commits to without needing the network;
-`test_timestamps.py` checks all ten against the files and the blocks each names.
+`ots info timestamps/<proof>.ots` shows the file fingerprint a proof commits to without needing the network.
+`BLOCKS.txt` records each block the proofs name, with the hash and Merkle root checked against a public block
+explorer; `test_timestamps.py` checks all ten proofs against their files and, replaying each operation by operation
+(`ots_proof.py`), against those Merkle roots.
 
 These proofs date the rules. They are separate from the copies of the archives that CONVENTION_v3.txt section 5
 requires, which are listed in `copies/INDEX.txt` once made.

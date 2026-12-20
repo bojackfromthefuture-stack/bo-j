@@ -2,6 +2,8 @@
 import hashlib
 import pathlib
 
+import ots_proof
+
 HERE = pathlib.Path(__file__).resolve().parent
 MAGIC = b"\x00OpenTimestamps\x00\x00Proof\x00\xbf\x89\xe2\xe8\x84\xe8\x92\x94"
 PROOFS = {
@@ -61,3 +63,16 @@ def test_every_proof_is_anchored_in_its_block():
             found.append(data[i + 9:i + 9 + n])
             i = data.find(tag, i + 1)
         assert found == [varint(h) for h in BLOCKS[proof]], proof
+
+
+def test_every_proof_replays_to_the_merkle_roots_in_blocks_txt():
+    """Replayed operation by operation, each proof commits its file's SHA-256 to the Merkle root that
+    timestamps/BLOCKS.txt records for each block it names."""
+    blocks = ots_proof.read_blocks(HERE / "timestamps" / "BLOCKS.txt")
+    used = set()
+    for proof, target in PROOFS.items():
+        sha = hashlib.sha256((HERE / target).read_bytes()).hexdigest()
+        heights = ots_proof.bitcoin_roots((HERE / "timestamps" / proof).read_bytes(), sha, blocks)
+        assert heights == BLOCKS[proof], proof
+        used.update(heights)
+    assert used

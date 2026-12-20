@@ -905,6 +905,23 @@ def test_short_copy_warns(built, tmp_path, capsys):
     assert "WARNING: the copy says it was made on 2026-12-17 but ends on 2018-07-28" in capsys.readouterr().out
 
 
+def test_copy_one_day_short_warns(built, tmp_path, capsys):
+    """L-1 (audit of PR #33): a copy holds every day up to and including the day it was made (section 7), so a
+    copy made the day after its last day is flagged too; one made on its last day is not."""
+    path, listed = edited(built, tmp_path, lambda d, b: d.__setitem__("made_utc", "2018-07-29T00:10:00Z"))
+    cn.check_days_file(path, listed)
+    assert "WARNING: the copy says it was made on 2018-07-29 but ends on 2018-07-28" in capsys.readouterr().out
+    path, listed = edited(built, tmp_path, lambda d, b: d.__setitem__("made_utc", "2018-07-28T23:00:00Z"))
+    cn.check_days_file(path, listed)
+    assert "WARNING" not in capsys.readouterr().out
+
+
+def test_fetch_defaults_to_today():
+    """L-1: fetch's default last day is today (saved once its first pulse is out), not yesterday."""
+    import inspect
+    assert "else today " in inspect.getsource(cn.cmd_fetch)
+
+
 def test_today_answered_with_the_latest_pulse_is_not_out_yet(tmp_path, fast, capsys):
     """R-L2: if the beacon answers today's 00:00 with its latest pulse (dated yesterday), nothing fails."""
     today = dt.datetime.now(dt.timezone.utc).date()
