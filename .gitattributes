@@ -23,3 +23,5 @@ capsule/NIST_CORRECTIONS_v1.txt -text
 capsule/copies/** -text
 capsule/copies/**/*.ots binary
 capsule/check_copies.py -text
+capsule/timestamps/BLOCKS.txt -text
+capsule/ots_proof.py -text
