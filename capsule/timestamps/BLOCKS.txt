@@ -1,0 +1,12 @@
+# Bitcoin blocks named by the project's completed OpenTimestamps proofs. Each line: height, block hash and Merkle
+# root (as block explorers show them), the time the block was mined (UTC), and how the line was checked.
+# ots_proof.py replays a proof to the Merkle root it commits to; check_copies.py and test_timestamps.py require
+# that root to equal the one given here. Add a block only after checking its hash and root with a Bitcoin node or
+# a public block explorer.
+980149  000000000000000000009485c08ac05a175854c4603521587d3c22de0d4f539b  b1f7f279c11212f9a52d90679225d51c66038617c272bc27ba522aa9a419324b  2026-12-14T14:54:56Z  blockstream.info API, 20 Dec 2026
+980577  00000000000000000001e62897b7ce5b168ed1afd3459713eaf6c6c0b08c80b4  7662461c26523b708740718850f4261a7473ba8c57433687a77c7222614a021d  2026-12-17T19:56:54Z  blockstream.info API, 18 Dec 2026
+980710  00000000000000000000076d7e8bf117fb6da45aeca1426fdf07f531080b2029  4b2408bc786cbd1303e25902d0d4d70f313243e831e53f8b6d1f47329e98c3cc  2026-12-18T21:03:52Z  blockstream.info API, 20 Dec 2026
+980711  0000000000000000000151bc5eaed8a37e87606c90ecbc88d46d35ca6a16b42f  023fa4b3926647da9784bc5e5c2d5c6a495e972bccf1c35c4787626bc1361ecf  2026-12-18T21:22:22Z  blockstream.info API, 20 Dec 2026
+980715  000000000000000000019e2e8baf6b5d170ed3d146c1b0b163f8595f3716a19b  57bfd5695ef8e33fdb49a3654a5457595cf7cfb008af5dd0f7bf14302b613396  2026-12-18T21:59:43Z  blockstream.info API, 20 Dec 2026
+980979  0000000000000000000084c29879c148b28a27eaec27a1a9178274d0fd71a40d  d3c024507f9f34e3d206ff03e8554048b13e1f0635cef641aba952b4b19f70dc  2026-12-20T20:49:05Z  blockstream.info API, 21 Dec 2026
+980983  000000000000000000000e0d921a3c6f639acc2df20fd7a735a6fa901e28f19c  3296e929b4c24aa3d4c853952e68ad5b1e78e3d5b888c34f15a4dc006240b7bc  2026-12-20T21:32:39Z  blockstream.info API, 21 Dec 2026

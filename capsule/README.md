@@ -194,15 +194,27 @@ NIST's archive has three anomalies, recorded in [NIST_NOTE_v1_A.txt](NIST_NOTE_v
 `days` reads both lists from next to the tool by default (`--skip-file` and `--corrections` name others).
 `verify` requires the copy's skips (days and reasons) and its corrections to be exactly the pinned lists' within
 the copy's range (`--skips` and `--corrections` name others). `verify` prints each list's SHA-256 and warns when
-it is not the one NIST_NOTE_v1_A.txt pins. For the project's copies from 2018-07-23 to 2026-12-16:
-- 2,730 days are held with their header;
+it is not the one NIST_NOTE_v1_A.txt pins. In the first copy (`copies/2026-12-20/`, 2018-07-23 to 2026-12-20):
+- 2,734 days are held with their header;
 - 337 days are proven empty;
 - 2 days are skipped;
 - 15 pulses are held as NIST signed them.
 
-`python -m pytest -q test_nist_copy.py` tests both tools on 12 real pulses and the six certificates NIST has used
+`python -m pytest -q test_nist_copy.py` tests both tools on 12 real pulses and six of the nine certificates NIST has used
 (`testdata/nist/`, saved on Windows as downloaded, so with CRLF line ends, which neither JSON nor PEM depends on),
 and on synthetic beacons signed with a throwaway key and served by a local stand-in.
+
+#### The copies (`copies/`, `check_copies.py`)
+
+The copies v3 counts live in [copies/](copies/README.md), one folder per copy date, each holding
+`nist_days.json` and `curbyq_runs.json` and, once stamped, each file's completed proof `<file>.ots`.
+`copies/INDEX.txt` lists a copy's SHA-256 only in the same commit as its completed proof, and `copies/CERTS.txt`
+lists the NIST certificates the copies use, with the address NIST served each from. `python check_copies.py` checks
+every listed copy: its SHA-256; that its proof, replayed operation by operation (`ots_proof.py`), commits that
+SHA-256 to the Merkle roots `timestamps/BLOCKS.txt` records for its blocks; that git has it committed, unchanged
+and not as a symlink; that it was made on the day its folder names and, for NIST, ends on that day; and that it
+verifies offline with the tools above. `--unlisted` also checks copies waiting for their proof and prints their
+SHA-256. `python -m pytest -q test_copies.py` tests it.
 
 ### Forward batches (from 3 Dec 2026)
 
