@@ -52,6 +52,23 @@ def write_index(tmp_path, text):
     return p
 
 
+def test_index_refuses_an_impossible_date(tmp_path):
+    """N-G (re-check of 69dd047): a clean refusal, not a traceback."""
+    with pytest.raises(cc.Bad, match="2026-13-40 is not a date"):
+        cc.read_index(write_index(tmp_path, f"{SHA}  2026-13-40/nist_days.json\n"))
+
+
+def test_every_path_the_git_check_covers_keeps_its_bytes():
+    """Every file committed() compares byte for byte is -text, so no checkout's line-ending setting changes it."""
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    names = ["INDEX.txt", "CERTS.txt", "../timestamps/BLOCKS.txt"]
+    names += [r for _, rel in cc.read_index(cc.os.path.join(cc.COPIES, "INDEX.txt")) for r in (rel, rel + ".ots")]
+    out = subprocess.run(["git", "-C", cc.COPIES, "check-attr", "text", "--", *names], capture_output=True,
+                         text=True, check=True).stdout
+    assert out.count(": text: unset") == len(names), out
+
+
 @pytest.mark.parametrize("line", [
     f"{SHA} 2026-12-18/nist_days.json",                 # one space
     f"{SHA.upper()}  2026-12-18/nist_days.json",        # upper case
@@ -314,7 +331,7 @@ def test_git_missing_inside_a_clone_is_a_problem(repo, capsys, monkeypatch):
     folder, blocks = repo
     monkeypatch.setattr(cc, "git", lambda *a: None)
     assert cc.check(str(folder), blocks_path=str(blocks)) == 1
-    assert "git could not be run" in capsys.readouterr().out
+    assert "git refused to check it" in capsys.readouterr().out
 
 
 def test_without_git_the_ok_does_not_claim_unchanged(tmp_path, capsys):

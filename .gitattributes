@@ -24,4 +24,3 @@ capsule/copies/** -text
 capsule/copies/**/*.ots binary
 capsule/check_copies.py -text
 capsule/timestamps/BLOCKS.txt -text
-capsule/ots_proof.py -text

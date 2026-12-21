@@ -40,6 +40,14 @@ INDEX_LINE = re.compile(r"([0-9a-f]{64})  (\d{4}-\d{2}-\d{2}/(?:nist_days|curbyq
 Bad = ots_proof.Bad
 
 
+def valid_day(day):
+    try:
+        dt.date.fromisoformat(day)
+        return len(day) == 10
+    except ValueError:
+        return False
+
+
 def read_index(path):
     """INDEX.txt: lines "<SHA-256, 64 lowercase hex>  <YYYY-MM-DD>/<nist_days.json or curbyq_runs.json>", the
     folder being the UTC day the copy was made and the last day it holds; blank lines and lines starting with #
@@ -56,6 +64,8 @@ def read_index(path):
         if not m:
             raise Bad(f"{path} line {n} is not '<sha256>  <path>'")
         sha, rel = m.groups()
+        if not valid_day(rel.split("/")[0]):
+            raise Bad(f"{path} line {n}: {rel.split('/')[0]} is not a date")
         if rel in (r for _, r in entries):
             raise Bad(f"{path} line {n}: {rel} is listed twice")
         entries.append((sha, rel))
@@ -138,8 +148,14 @@ def committed(folder, names):
     top = git(folder, "rev-parse", "--show-toplevel")
     if top is None:
         if any(os.path.exists(os.path.join(d, ".git")) for d in parents(folder)):
-            raise Bad("this folder is in a git repository, but git could not be run: install git or put it on "
-                      "PATH, or use --no-git and check what is committed another way")
+            try:
+                r = subprocess.run(["git", "-C", folder, "rev-parse", "--show-toplevel"], capture_output=True,
+                                   text=True, check=False)
+                why = (r.stderr or r.stdout).strip() or f"git exited with status {r.returncode}"
+            except OSError as e:
+                why = f"git could not be started ({e}): install git or put it on PATH"
+            raise Bad(f"this folder is in a git repository, but git refused to check it: {why}. Fix that, or use "
+                      f"--no-git and check what is committed another way")
         return None
     for name in names:
         listed = git(folder, "ls-files", "-s", "--", name)
@@ -149,7 +165,7 @@ def committed(folder, names):
         if mode != "100644":
             raise Bad(f"{name} is committed with mode {mode}, not as an ordinary file")
         head = (git(folder, "rev-parse", f"HEAD:./{name}") or "").strip()
-        here = (git(folder, "hash-object", "--", name) or "").strip()
+        here = (git(folder, "hash-object", "--no-filters", "--", name) or "").strip()   # the bytes on disk
         if not here or blob != head or here != head:       # index flags such as skip-worktree cannot hide this
             raise Bad(f"{name} differs from the commit; commit or restore it first")
     branch = (git(folder, "rev-parse", "--abbrev-ref", "HEAD") or "?").strip()
@@ -223,7 +239,7 @@ def check(folder=COPIES, unlisted=False, blocks_path=BLOCKS, use_git=True):
             print(f"== not listed yet (does not count until INDEX.txt lists it with its completed proof): {rel}")
             print(f"   SHA-256 {sha256_file(path)}")
             try:
-                if not INDEX_LINE.fullmatch("0" * 64 + "  " + rel):
+                if not INDEX_LINE.fullmatch("0" * 64 + "  " + rel) or not valid_day(rel.split("/")[0]):
                     raise Bad("not at copies/<YYYY-MM-DD>/<nist_days.json or curbyq_runs.json>")
                 note = check_dates(path, rel)
                 if note:
