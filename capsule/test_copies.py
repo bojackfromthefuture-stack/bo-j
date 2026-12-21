@@ -52,6 +52,23 @@ def write_index(tmp_path, text):
     return p
 
 
+def test_index_refuses_an_impossible_date(tmp_path):
+    """N-G (re-check of 69dd047): a clean refusal, not a traceback."""
+    with pytest.raises(cc.Bad, match="2026-13-40 is not a date"):
+        cc.read_index(write_index(tmp_path, f"{SHA}  2026-13-40/nist_days.json\n"))
+
+
+def test_every_path_the_git_check_covers_keeps_its_bytes():
+    """Every file committed() compares byte for byte is -text, so no checkout's line-ending setting changes it."""
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    names = ["INDEX.txt", "CERTS.txt", "../timestamps/BLOCKS.txt"]
+    names += [r for _, rel in cc.read_index(cc.os.path.join(cc.COPIES, "INDEX.txt")) for r in (rel, rel + ".ots")]
+    out = subprocess.run(["git", "-C", cc.COPIES, "check-attr", "text", "--", *names], capture_output=True,
+                         text=True, check=True).stdout
+    assert out.count(": text: unset") == len(names), out
+
+
 @pytest.mark.parametrize("line", [
     f"{SHA} 2026-12-18/nist_days.json",                 # one space
     f"{SHA.upper()}  2026-12-18/nist_days.json",        # upper case
@@ -222,12 +239,22 @@ def test_a_nist_copy_must_end_on_its_making_day(tmp_path):
     doc = json.loads(src.read_text(encoding="utf-8"))
     p = tmp_path / "2026-12-20" / "nist_days.json"
     p.parent.mkdir()
-    p.write_bytes(made_on(src, "2026-12-20", last_day="2026-12-19"))
-    with pytest.raises(cc.Bad, match="ends on 2026-12-19, not on 2026-12-20"):
+    p.write_bytes(made_on(src, "2026-12-20", last_day="2026-12-18"))
+    with pytest.raises(cc.Bad, match="ends on 2026-12-18, not on 2026-12-20"):
         cc.check_dates(str(p), "2026-12-20/nist_days.json")
     p.write_bytes(made_on(src, "2026-12-20", last_day="2026-12-20"))
-    cc.check_dates(str(p), "2026-12-20/nist_days.json")
+    assert cc.check_dates(str(p), "2026-12-20/nist_days.json") is None
     assert doc["format"]
+
+
+def test_a_nist_copy_made_before_the_days_first_pulse_is_noted(tmp_path):
+    """L-A (re-review of c73a1b3): during an outage no copy made that day can hold it; the day before is a note."""
+    src = next((HERE / "copies").glob("*/nist_days.json"))
+    p = tmp_path / "2026-12-20" / "nist_days.json"
+    p.parent.mkdir()
+    p.write_bytes(made_on(src, "2026-12-20", last_day="2026-12-19"))
+    note = cc.check_dates(str(p), "2026-12-20/nist_days.json")
+    assert "the day before it was made" in note and "remake" in note
 
 
 def test_a_tampered_copy_is_refused(tmp_path, capsys):
@@ -285,12 +312,48 @@ def test_a_proof_never_committed_does_not_count(repo, capsys):
     assert "curbyq_runs.json.ots is not committed" in capsys.readouterr().out
 
 
+def test_a_proof_hidden_by_skip_worktree_does_not_count(repo, capsys):
+    """N-A: garbage committed in place of the proof, the real proof on disk, and the difference hidden from
+    git status by --skip-worktree."""
+    folder, blocks = repo
+    proof = folder / "2026-12-17" / "curbyq_runs.json.ots"
+    real = proof.read_bytes()
+    proof.write_bytes(b"garbage")
+    git(folder.parent, "commit", "-q", "-am", "garbage proof")
+    proof.write_bytes(real)
+    git(folder.parent, "update-index", "--skip-worktree", "copies/2026-12-17/curbyq_runs.json.ots")
+    assert cc.check(str(folder), blocks_path=str(blocks)) == 1
+    assert "curbyq_runs.json.ots differs from the commit" in capsys.readouterr().out
+
+
+def test_git_missing_inside_a_clone_is_a_problem(repo, capsys, monkeypatch):
+    """N-B: a clone whose git cannot be run is not reported as checked."""
+    folder, blocks = repo
+    monkeypatch.setattr(cc, "git", lambda *a: None)
+    assert cc.check(str(folder), blocks_path=str(blocks)) == 1
+    assert "git refused to check it" in capsys.readouterr().out
+
+
+def test_without_git_the_ok_does_not_claim_unchanged(tmp_path, capsys):
+    folder, blocks = small_folder(tmp_path)
+    assert cc.check(str(folder), blocks_path=str(blocks), use_git=False) == 0
+    out = capsys.readouterr().out
+    assert "unchanged" not in out and "what git has committed was not checked" in out
+
+
+def test_runs_in_isolated_mode():
+    """N-C: `python -I check_copies.py` finds ots_proof.py."""
+    import sys
+    r = subprocess.run([sys.executable, "-I", str(HERE / "check_copies.py"), "--help"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
 def test_a_changed_file_does_not_count(repo, capsys):
     folder, blocks = repo
     with open(folder / "CERTS.txt", "a") as f:
         f.write("# edited\n")
     assert cc.check(str(folder), blocks_path=str(blocks)) == 1
-    assert "CERTS.txt differ(s) from the commit" in capsys.readouterr().out
+    assert "CERTS.txt differs from the commit" in capsys.readouterr().out
 
 
 @pytest.mark.skipif(os.name == "nt", reason="symlinks need privileges on Windows")

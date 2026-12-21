@@ -3,6 +3,8 @@
 # ots_proof.py replays a proof to the Merkle root it commits to; check_copies.py and test_timestamps.py require
 # that root to equal the one given here. Add a block only after checking its hash and root with a Bitcoin node or
 # a public block explorer.
+# All seven blocks below were also checked independently on 21 Dec 2026 by the project's auditor, who rebuilt
+# each 80-byte header from AWS's public Bitcoin dataset and checked its hash, proof of work and parent link.
 980149  000000000000000000009485c08ac05a175854c4603521587d3c22de0d4f539b  b1f7f279c11212f9a52d90679225d51c66038617c272bc27ba522aa9a419324b  2026-12-14T14:54:56Z  blockstream.info API, 20 Dec 2026
 980577  00000000000000000001e62897b7ce5b168ed1afd3459713eaf6c6c0b08c80b4  7662461c26523b708740718850f4261a7473ba8c57433687a77c7222614a021d  2026-12-17T19:56:54Z  blockstream.info API, 18 Dec 2026
 980710  00000000000000000000076d7e8bf117fb6da45aeca1426fdf07f531080b2029  4b2408bc786cbd1303e25902d0d4d70f313243e831e53f8b6d1f47329e98c3cc  2026-12-18T21:03:52Z  blockstream.info API, 20 Dec 2026
