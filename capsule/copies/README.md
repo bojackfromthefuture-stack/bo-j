@@ -26,8 +26,8 @@ from the archive's first day up to and including that day, and sits in a folder 
 
 | Folder | Copy | Covers | Holds | SHA-256 | Listed in INDEX.txt |
 |---|---|---|---|---|---|
-| `2026-12-20/` | `nist_days.json`, made 2026-12-20T18:28:56Z | 2018-07-23 to 2026-12-20, 3,073 days | 2,734 days with a header, 337 proven empty, 2 skipped (NIST_NOTE_v1_A.txt), 15 pulses held as NIST signed them; 9 certificates | `b8b7f9a94c64f22b218288a36b03d6e563660723b9cff0baac1707bf2e8e55f2` | not yet: proof pending |
-| `2026-12-20/` | `curbyq_runs.json`, made 2026-12-20T18:40:19Z | the whole chain, rounds from 2023-10-26 to 2025-08-22 (none since) | 281 days with a header, each with its run of pulses and the chain record | `699606a50b910768962b4754f3aa5c801a9d8445b1b02e1d476d933b0ed348f5` | not yet: proof pending |
+| `2026-12-20/` | `nist_days.json`, made 2026-12-20T18:28:56Z | 2018-07-23 to 2026-12-20, 3,073 days | 2,734 days with a header, 337 proven empty, 2 skipped (NIST_NOTE_v1_A.txt), 15 pulses held as NIST signed them; 9 certificates | `b8b7f9a94c64f22b218288a36b03d6e563660723b9cff0baac1707bf2e8e55f2` | yes, with its proof: Bitcoin blocks 980979 and 980983 (2026-12-20) |
+| `2026-12-20/` | `curbyq_runs.json`, made 2026-12-20T18:40:19Z | the whole chain, rounds from 2023-10-26 to 2025-08-22 (none since) | 281 days with a header, each with its run of pulses and the chain record | `699606a50b910768962b4754f3aa5c801a9d8445b1b02e1d476d933b0ed348f5` | yes, with its proof: Bitcoin blocks 980979 and 980983 (2026-12-20) |
 
 Both copies match the earlier runs' headers on every day they share: NIST's matches run 4 except 2022-11-21,
 which run 4 took without checking signatures (NIST_NOTE_v1_A.txt section 3); CURBy-Q's matches run 2 except the

@@ -1,3 +1,5 @@
 # Copies counted by CONVENTION_v3.txt section 5. Each line: the SHA-256 of a copy, two spaces, its path inside
 # capsule/copies/. A copy is added here only in the same commit as its completed OpenTimestamps proof, which sits
 # next to it as <copy>.ots (section 7). Lines starting with # are comments. check_copies.py checks this file.
+b8b7f9a94c64f22b218288a36b03d6e563660723b9cff0baac1707bf2e8e55f2  2026-12-20/nist_days.json
+699606a50b910768962b4754f3aa5c801a9d8445b1b02e1d476d933b0ed348f5  2026-12-20/curbyq_runs.json
