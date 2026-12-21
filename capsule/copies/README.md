@@ -38,7 +38,9 @@ one day CURBY_NOTE_v1_B.txt records.
 1. On one UTC day, after 00:05 UTC, make both files: `copy_nist.py fetch --last <that day>` then `days`, and
    `copy_curbyq.py fetch` then `runs`. (`fetch`'s default last day is today; `--last` makes it explicit.) Check
    each with `verify`, put both in `copies/<that day>/`, and run `python check_copies.py --unlisted`. On
-   31 December 2029 the day is 2029-12-31.
+   31 December 2029 the day is 2029-12-31. If NIST has not published that day's first pulse yet (an outage),
+   the NIST copy ends on the day before; `check_copies.py` notes this and accepts it, since no copy made that day
+   could hold the day. If NIST publishes it later that day, remake the NIST copy.
 2. Stamp the exact bytes: `ots stamp --timeout 30 <file>`, after checking its SHA-256 (`certutil -hashfile <file>
    SHA256` on Windows). The client sends it to four public calendars; section 7 asks for at least two not run by
    this project.
