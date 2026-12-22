@@ -62,5 +62,6 @@ ots verify -f NIST_NOTE_v1_A.txt timestamps/NIST_NOTE_v1_A.txt.ots
 explorer; `test_timestamps.py` checks all ten proofs against their files and, replaying each operation by operation
 (`ots_proof.py`), against those Merkle roots.
 
-These proofs date the rules. They are separate from the copies of the archives that CONVENTION_v3.txt section 5
-requires, which are listed in `copies/INDEX.txt` once made.
+These proofs date the rules. The copies of the archives that CONVENTION_v3.txt section 5 counts are separate: each has
+its own proof next to it in `copies/`, listed in `copies/INDEX.txt`, and the blocks those proofs name are recorded in
+`BLOCKS.txt` too.

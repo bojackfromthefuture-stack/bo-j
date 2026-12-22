@@ -373,8 +373,11 @@ def window_check(args, consumed, kind, part=None):
               and now - datetime.fromisoformat(e["utc"]) < WINDOW]     # the window runs from each send (addendum A)
     if recent:
         last = max(datetime.fromisoformat(e["utc"]) for e in recent)
-        stop(args, f"STOP: a test was already sent on {last:%Y-%m-%d %H:%M} UTC. Plan section 2 allows one test per\n"
-                   f"28-day window; the next is allowed from {last + WINDOW:%Y-%m-%d %H:%M} UTC.")
+        ibm_day = datetime.combine(last.date() + timedelta(days=29), datetime.min.time(), timezone.utc)
+        stop(args, f"STOP: a test was already sent on {last:%Y-%m-%d %H:%M:%S} UTC. Plan section 2 allows one test per\n"
+                   f"28-day window; the next is allowed from {last + WINDOW:%Y-%m-%d %H:%M:%S} UTC, and only once IBM's\n"
+                   f"28-day usage figure shows no more than {COST_ALLOWANCE:.0f} s. IBM counts whole UTC days, so in practice\n"
+                   f"from {ibm_day:%Y-%m-%d %H:%M} UTC. Run  python run_hardware.py check  first.")
     if not np.isfinite(consumed) or consumed > COST_ALLOWANCE:
         stop(args, f"STOP: IBM reports {consumed:.0f} s already used in this window, more than a cost check (or no\n"
                    f"figure at all). Plan section 2 runs a test only in a window with no other use.")
@@ -540,8 +543,13 @@ def load_cost(args):
         with open(p) as f:
             cost = json.load(f)
     except (OSError, ValueError):
-        sys.exit("STOP: cost.json cannot be read (it may have been cut short). Nothing was sent. Run the cost check\n"
-                 "again:  python run_hardware.py cost" + (" --fake" if args.fake else ""))
+        cost = None
+    ok = (isinstance(cost, dict) and isinstance(cost.get("backend"), str) and isinstance(cost.get("job_id"), str)
+          and isinstance(cost.get("per_shot_seconds"), (int, float)) and not isinstance(cost["per_shot_seconds"], bool)
+          and np.isfinite(cost["per_shot_seconds"]) and cost["per_shot_seconds"] > 0)
+    if not ok:
+        sys.exit("STOP: cost.json cannot be read (it may have been cut short or edited). Nothing was sent. Run the cost\n"
+                 "check again:  python run_hardware.py cost" + (" --fake" if args.fake else ""))
     if not args.fake and (cost.get("fake") or not cost.get("measured")):
         sys.exit("STOP: the saved cost is not a measurement from a real chip. Run:  python run_hardware.py cost")
     return cost
@@ -670,9 +678,9 @@ def mode_cost(args):
                  f"No test will run until this is fixed (no cost was recorded). Report this before going on.")
     used = job_seconds(job, wait=not args.fake)
     measured = bool(np.isfinite(used) and used > 0)
-    ledger_add(args, kind="cost", status="done", job_id=job.job_id(), chip_seconds=used if measured else None)
     if not measured:
         if not args.fake:
+            ledger_add(args, kind="cost", status="done", job_id=job.job_id(), chip_seconds=None)
             sys.exit(f"STOP: IBM reported no chip time for job {job.job_id()}, so the cost is unknown. Nothing more\n"
                      "will be sent. Check the job's usage on IBM Quantum Platform before trying again.")
         used = 2 * COST_SHOTS * 4e-4                   # rehearsal only: an ASSUMED 0.4 ms per shot
@@ -682,9 +690,15 @@ def mode_cost(args):
                measured_utc=datetime.now(timezone.utc).isoformat(), fake=bool(args.fake))
     os.makedirs(out_dir(args), exist_ok=True)
     path = os.path.join(out_dir(args), "cost.json")
-    with open(path + ".tmp", "w") as f:           # written whole, then renamed: an interruption never leaves a
-        json.dump(rec, f, indent=1)               # half-written cost.json (os.replace is atomic)
-    os.replace(path + ".tmp", path)
+    try:                                          # written whole, then renamed: an interruption never leaves a
+        with open(path + ".tmp", "w") as f:       # half-written cost.json (os.replace is atomic). Saved BEFORE the
+            json.dump(rec, f, indent=1)           # ledger says "done", so "done" always means a cost file exists
+        os.replace(path + ".tmp", path)
+    except OSError as e:
+        sys.exit(f"STOP: the cost check finished, but its cost file could not be saved ({e}). Nothing more will be\n"
+                 "sent. Fix the cause (a full disk, or a program holding the file), then run the cost check again:\n"
+                 "  python run_hardware.py cost")
+    ledger_add(args, kind="cost", status="done", job_id=job.job_id(), chip_seconds=used if measured else None)
     label = "measured" if measured else "ASSUMED for the rehearsal, not measured"
     print(f"\ncost check: {used:.1f} s of chip time ({label}) -> {per_shot * 1e3:.3f} ms per shot (upper estimate)")
     print(f"projected with x{SAFETY} safety, against the {TEST_CEILING} s ceiling per test:")
@@ -721,7 +735,11 @@ def run_test(args, backend, service, kind, label, pubs, est, meta, part=None):
     att = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + os.urandom(3).hex()
     ledger_add(args, kind=kind, part=part, attempt=att, status="sending", meta=meta)
     _RUN["sending"], _RUN["attempt"] = kind, att
-    job = s.run(pubs)                     # if this raises, the "sending" entry still blocks the window (fail-safe)
+    try:
+        job = s.run(pubs)
+    except Exception as e:                # the "sending" entry stays: it blocks a resend until resolved (fail-safe)
+        sys.exit(f"IBM did not confirm the send. What IBM's library reported (key blanked):\n{ibm_reason(e)}\n"
+                 f"The test may still have reached IBM. Nothing more will be sent." + unconfirmed_steps(att))
     ledger_add(args, kind=kind, part=part, attempt=att, status="sent", job_id=job.job_id(), meta=meta)
     _RUN["sending"] = None
     _RUN["sent"].append((kind, job.job_id()))
@@ -1036,6 +1054,14 @@ def main():
         raise SystemExit("STOP: unexpected error (above). Nothing more will be sent; report it before going on.") from None
 
 
+def unconfirmed_steps(att):
+    """What to do about a test send that never received a job ID (Ctrl-C, or a send IBM did not confirm)."""
+    return (f"\nCheck the Workloads page on IBM Quantum Platform for a job sent just now. Then:\n"
+            f"  if there is one:   python run_hardware.py link {att} JOB_ID   and then   retrieve JOB_ID\n"
+            f"  if there is none:  python run_hardware.py nodata {att}\n"
+            f"Do not send the test again until then (the runner will refuse).")
+
+
 def interrupted_message():
     """What Ctrl-C leaves behind in this run, and the one thing to do about it."""
     msg = "\nInterrupted. Nothing more will be sent."
@@ -1051,15 +1077,13 @@ def interrupted_message():
     elif _RUN["sending"]:
         att = _RUN["attempt"]
         msg += (f"\nA test was being sent (attempt {att}) and never received a job ID. It is not known whether it reached\n"
-                f"IBM. Check the Workloads page on IBM Quantum Platform for a job sent just now. Then:\n"
-                f"  if there is one:   python run_hardware.py link {att} JOB_ID   and then   retrieve JOB_ID\n"
-                f"  if there is none:  python run_hardware.py nodata {att}\n"
-                f"Do not send the test again until then (the runner will refuse).")
+                f"IBM." + unconfirmed_steps(att))
     elif _RUN["sent"]:
         kind, jid = _RUN["sent"][-1]
         if kind == "cost":
-            msg += (f"\nCost check job {jid} was sent (at most {COST_CAP} s of free time), but no cost was recorded. Run the\n"
-                    "cost check again when ready; it will mention this job.")
+            msg += (f"\nCost check job {jid} was sent (at most {COST_CAP} s of free time), but it was not recorded as finished\n"
+                    "here, so its cost does not count. Run the cost check again when ready:  python run_hardware.py cost\n"
+                    "(it will mention this job).")
         else:
             msg += (f"\nTest job {jid} was sent and still runs on IBM; it is this window's test. Fetch its result with:\n"
                     f"  python run_hardware.py retrieve {jid}     (free: it sends nothing). Do not send the test again.")
