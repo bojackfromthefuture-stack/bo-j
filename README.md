@@ -75,8 +75,8 @@ thermodynamics. See [ANALYSIS.md](ANALYSIS.md).
 
 The [lean/](lean/) folder holds Lean 4 proofs of the statistics the capsule relies on: the control-salt
 rank p-value is valid, forcing C of N bits moves z by C/√N, the convention v2 thresholds hold for
-run 4's 2,998 headers, and the two claims convention v3 relies on: Bitcoin's median time never decreases, so
-B2030 is well defined, and the evidence and candidate thresholds never rise when fewer days are scored. It also
+run 4's 2,998 headers, and the two claims convention v3 relies on: Bitcoin's median time never decreases (given its consensus rule
+on timestamps), so B2030 is well defined, and the evidence and candidate thresholds never rise when fewer days are scored. It also
 holds the quantum results described in [lean/README.md](lean/README.md). GitHub checks them on every pull request that touches that folder, with an
 axiom audit that rejects any unfinished proof.
 

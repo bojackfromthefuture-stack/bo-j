@@ -16,10 +16,18 @@ decrease along the chain, so that this block is well defined. This file proves t
 * `ts n` is the timestamp of the `n`-th block counted from any starting height, and `mtp ts n` is the
   median time of the block whose 11-block window starts at `n`.
 
-`mtp_le_succ` proves that the median time never decreases from one block to the next, `mtp_monotone`
-that it never decreases along the chain, and `first_block_well_defined` that, once some block's
-median time is at or after a time `T`, there is a lowest such block and every block after it has a
-median time at or after `T` too.
+`mtp_le_succ` proves that the median time never decreases from one block to the next, needing the
+rule only for the next block (and only in its non-strict form); `mtp_mono_prefix` applies it to a
+finite chain, block by block; `mtp_monotone` says it never decreases along the chain; and
+`first_block_well_defined` that, once some block's median time is at or after a time `T`, there is a
+lowest such block and exactly it and every block after it have a median time at or after `T`. (A
+lowest qualifying block exists in any case, heights being natural numbers; what the monotonicity adds
+is that the median time crosses `T` once and never goes back.)
+
+Two modelling details. With `ts 0` the genesis block, `mtp ts n` is the median time of the block at
+height `n + 10`, so the `b` of `first_block_well_defined` is B2030's height minus 10. The first ten
+blocks of the chain (heights 0 to 9), whose median is taken over fewer than 11 timestamps, are not
+modelled; their timestamps are from January 2009, so none of them can be B2030.
 
 Nothing here models block hashes, work or reorganisations: the statement is about any sequence of
 timestamps that obeys the rule, which every valid chain does.
@@ -111,7 +119,7 @@ theorem le_medianTime_iff {l : List ℕ} (hl : l.length = 11) (x : ℕ) :
 
 /-- **The median time never decreases from one block to the next**, given the consensus rule that
 each block's timestamp is greater than the median time of the 11 blocks before it. -/
-theorem mtp_le_succ (ts : ℕ → ℕ) (rule : ∀ n, mtp ts n < ts (n + 11)) (n : ℕ) :
+theorem mtp_le_succ (ts : ℕ → ℕ) (n : ℕ) (rule_n : mtp ts n ≤ ts (n + 11)) :
     mtp ts n ≤ mtp ts (n + 1) := by
   have h6 : 6 ≤ (window ts n 11).countP (fun y => decide (mtp ts n ≤ y)) :=
     (le_medianTime_iff (window_length ts n 11) (mtp ts n)).mp le_rfl
@@ -121,7 +129,7 @@ theorem mtp_le_succ (ts : ℕ → ℕ) (rule : ∀ n, mtp ts n < ts (n + 11)) (n
     split <;> omega
   have ht : mtp ts n ≤ ts (n + 1 + 10) := by
     rw [show n + 1 + 10 = n + 11 by omega]
-    exact le_of_lt (rule n)
+    exact rule_n
   have hnew : (window ts (n + 1) 11).countP (fun y => decide (mtp ts n ≤ y))
       = (window ts (n + 1) 10).countP (fun y => decide (mtp ts n ≤ y)) + 1 := by
     rw [show window ts (n + 1) 11 = window ts (n + 1) 10 ++ [ts (n + 1 + 10)]
@@ -131,7 +139,18 @@ theorem mtp_le_succ (ts : ℕ → ℕ) (rule : ∀ n, mtp ts n < ts (n + 11)) (n
 
 /-- **The median time never decreases along the chain.** -/
 theorem mtp_monotone (ts : ℕ → ℕ) (rule : ∀ n, mtp ts n < ts (n + 11)) : Monotone (mtp ts) :=
-  monotone_nat_of_le_succ (mtp_le_succ ts rule)
+  monotone_nat_of_le_succ (fun n => mtp_le_succ ts n (le_of_lt (rule n)))
+
+/-- **The same for a finite chain.** If the rule holds for every block up to the window starting at
+`L` (the blocks a real chain has), the median time never decreases over those windows. -/
+theorem mtp_mono_prefix (ts : ℕ → ℕ) (L : ℕ) (rule : ∀ n, n < L → mtp ts n < ts (n + 11))
+    {a b : ℕ} (hab : a ≤ b) (hb : b ≤ L) : mtp ts a ≤ mtp ts b := by
+  revert hb
+  induction hab with
+  | refl => intro _; exact le_rfl
+  | @step m _ ih =>
+    intro hb
+    exact le_trans (ih (by omega)) (mtp_le_succ ts m (le_of_lt (rule m (by omega))))
 
 /-- **"The lowest-height block whose median time is at or after T" is well defined.** If any block
 has a median time at or after `T`, there is a lowest one, `b`, and a block has a median time at or

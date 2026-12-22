@@ -136,7 +136,15 @@ theorem tail_beyond (N : ℕ) (p : ℝ) : tail N (N + 1) p = 0 := by
   unfold tail
   rw [filter_false_of_mem (fun j hj => by simp at hj; omega), sum_empty]
 
-/-- The smallest `K` whose tail is at most `α` (it exists for `α ≥ 0`: `K = N + 1` has tail 0). -/
+/-- The tail never rises as more successes are required. -/
+theorem tail_anti (N : ℕ) {p : ℝ} (hp0 : 0 ≤ p) (hp1 : p ≤ 1) {k k' : ℕ} (h : k ≤ k') :
+    tail N k' p ≤ tail N k p := by
+  induction h with
+  | refl => exact le_rfl
+  | step _ ih => exact le_trans (tail_succ_le N _ hp0 hp1) ih
+
+/-- The smallest `K` whose tail is at most `α` (it exists for `α ≥ 0`: `K = N + 1` has tail 0). A
+threshold of `N + 1` means the level cannot be reached with `N` days: the table's "impossible". -/
 noncomputable def threshold (N : ℕ) (p α : ℝ) : ℕ :=
   sInf {k | tail N k p ≤ α}
 
@@ -147,5 +155,16 @@ theorem threshold_mono {N N' : ℕ} (h : N ≤ N') {p α : ℝ} (hp0 : 0 ≤ p) 
   unfold threshold
   have hne : {k | tail N' k p ≤ α}.Nonempty := ⟨N' + 1, by simp [tail_beyond, hα]⟩
   exact Nat.sInf_le (reaches_of_more_days h hp0 hp1 (Nat.sInf_mem hne))
+
+/-- **The table's "K ≥ x" reading**: a count reaches the level exactly when it is at least the
+threshold. -/
+theorem reaches_iff {N k : ℕ} {p α : ℝ} (hp0 : 0 ≤ p) (hp1 : p ≤ 1) (hα : 0 ≤ α) :
+    tail N k p ≤ α ↔ threshold N p α ≤ k := by
+  have hne : {j | tail N j p ≤ α}.Nonempty := ⟨N + 1, by simp [tail_beyond, hα]⟩
+  constructor
+  · intro h
+    exact Nat.sInf_le h
+  · intro h
+    exact le_trans (tail_anti N hp0 hp1 h) (Nat.sInf_mem hne)
 
 end CapsuleProofs
