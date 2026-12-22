@@ -248,6 +248,7 @@ def test_rehearsal_cost_never_used_for_real_run(tmp_path, monkeypatch):
         RH.load_cost(types.SimpleNamespace(fake=False))
     (tmp_path / "cost.json").write_text(json.dumps({"fake": False, "measured": True, "per_shot_seconds": 3e-4,
                                                      "backend": "ibm_x", "job_id": "y"}))
+    (tmp_path / "ledger.jsonl").write_text(json.dumps({"kind": "cost", "status": "done", "job_id": "y"}) + "\n")
     assert RH.load_cost(types.SimpleNamespace(fake=False))["backend"] == "ibm_x"
 
 
@@ -1133,7 +1134,12 @@ def test_ctrl_c_after_a_cost_check_was_sent_names_the_command(monkeypatch):
     '{"backend": "ibm_x", "job_id": "c", "per_shot_seconds": -1}',
     '{"backend": "ibm_x", "job_id": "c", "per_shot_seconds": true}',
     '{"backend": 7, "job_id": "c", "per_shot_seconds": 0.001}',
-    '{"backend": "ibm_x", "per_shot_seconds": 0.001}'])
+    '{"backend": "ibm_x", "per_shot_seconds": 0.001}',
+    '{"backend": "ibm_x", "job_id": "c", "per_shot_seconds": NaN}',
+    '{"backend": "ibm_x", "job_id": "c", "per_shot_seconds": Infinity}',
+    '{"backend": "ibm_x", "job_id": "c", "per_shot_seconds": -Infinity}',
+    '{"backend": "ibm_x", "job_id": "c", "per_shot_seconds": 0}',
+    '{"backend": "ibm_x", "job_id": "c", "per_shot_seconds": ' + "9" * 400 + '}'])
 def test_a_cost_file_of_the_wrong_shape_stops_cleanly(tmp_path, monkeypatch, text):
     """F4: valid JSON of the wrong shape gives the same clean STOP as a cut-short file, not a traceback."""
     monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
@@ -1193,3 +1199,29 @@ def test_check_says_run_cost_when_done_is_recorded_but_cost_json_is_missing(tmp_
         {"kind": "cost", "status": "sending"}, {"kind": "cost", "status": "sent", "job_id": "C2"}]))
     text = "\n".join(RH.unresolved_lines(args))
     assert "run  python run_hardware.py cost" in text and "nothing needs doing" not in text
+
+
+def test_a_cost_file_whose_check_never_finished_is_refused(tmp_path, monkeypatch):
+    """L-1 (re-check of 48f6244): Ctrl-C between saving cost.json and recording done; that cost is not used."""
+    import json
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    (tmp_path / "cost.json").write_text(json.dumps({"fake": False, "measured": True, "per_shot_seconds": 3e-4,
+                                                     "backend": "ibm_x", "job_id": "C9"}))
+    (tmp_path / "ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in [
+        {"kind": "cost", "status": "sending"}, {"kind": "cost", "status": "sent", "job_id": "C9"}]))
+    with pytest.raises(SystemExit, match="cost check C9, which the ledger does not show as finished"):
+        RH.load_cost(types.SimpleNamespace(fake=False))
+    with open(tmp_path / "ledger.jsonl", "a") as f:
+        f.write(json.dumps({"kind": "cost", "status": "done", "job_id": "C9", "chip_seconds": 3.0}) + "\n")
+    assert RH.load_cost(types.SimpleNamespace(fake=False))["job_id"] == "C9"
+
+
+def test_a_real_cost_check_with_no_chip_time_is_done_without_a_cost_file(tmp_path, monkeypatch):
+    """N-1: IBM reports no chip time; the job is recorded done with chip_seconds None, and no cost.json is written."""
+    args = _cost_run(tmp_path, monkeypatch)
+    monkeypatch.setattr(RH, "job_seconds", lambda job, wait=True: float("nan"))
+    with pytest.raises(SystemExit, match="no cost file was"):
+        RH.mode_cost(args)
+    last = RH.ledger(args)[-1]
+    assert last["status"] == "done" and last["chip_seconds"] is None and last["job_id"] == "C9"
+    assert not (tmp_path / "cost.json").exists()

@@ -33,7 +33,7 @@ asking if a setting in the environment could send the key elsewhere, log it, or 
 Add --fake to rehearse any mode locally on IBM's simulated Heron chip (no account, no cost). Rehearsal
 files go to logs/hardware/rehearsal/, which git ignores; a real run never reads them.
 """
-import argparse, hashlib, json, os, re, sys, time
+import argparse, hashlib, json, math, os, re, sys, time
 from datetime import datetime, timedelta, timezone
 import numpy as np
 
@@ -544,14 +544,21 @@ def load_cost(args):
             cost = json.load(f)
     except (OSError, ValueError):
         cost = None
-    ok = (isinstance(cost, dict) and isinstance(cost.get("backend"), str) and isinstance(cost.get("job_id"), str)
-          and isinstance(cost.get("per_shot_seconds"), (int, float)) and not isinstance(cost["per_shot_seconds"], bool)
-          and np.isfinite(cost["per_shot_seconds"]) and cost["per_shot_seconds"] > 0)
+    try:
+        ok = (isinstance(cost, dict) and isinstance(cost.get("backend"), str) and isinstance(cost.get("job_id"), str)
+              and isinstance(cost.get("per_shot_seconds"), (int, float)) and not isinstance(cost["per_shot_seconds"], bool)
+              and math.isfinite(float(cost["per_shot_seconds"])) and cost["per_shot_seconds"] > 0)
+    except (TypeError, ValueError, OverflowError):
+        ok = False
     if not ok:
         sys.exit("STOP: cost.json cannot be read (it may have been cut short or edited). Nothing was sent. Run the cost\n"
                  "check again:  python run_hardware.py cost" + (" --fake" if args.fake else ""))
     if not args.fake and (cost.get("fake") or not cost.get("measured")):
         sys.exit("STOP: the saved cost is not a measurement from a real chip. Run:  python run_hardware.py cost")
+    if not args.fake and not any(e.get("kind") == "cost" and e.get("status") == "done" and e.get("job_id") == cost["job_id"]
+                                 for e in ledger(args)):
+        sys.exit(f"STOP: cost.json is from cost check {cost['job_id']}, which the ledger does not show as finished\n"
+                 f"(the cost check was interrupted). Nothing was sent. Run:  python run_hardware.py cost")
     return cost
 
 
@@ -681,8 +688,9 @@ def mode_cost(args):
     if not measured:
         if not args.fake:
             ledger_add(args, kind="cost", status="done", job_id=job.job_id(), chip_seconds=None)
-            sys.exit(f"STOP: IBM reported no chip time for job {job.job_id()}, so the cost is unknown. Nothing more\n"
-                     "will be sent. Check the job's usage on IBM Quantum Platform before trying again.")
+            sys.exit(f"STOP: IBM reported no chip time for job {job.job_id()}, so the cost is unknown and no cost file was\n"
+                     "written (an earlier cost file, if any, is still used). Nothing more will be sent. Check the job's\n"
+                     "usage on IBM Quantum Platform before trying again.")
         used = 2 * COST_SHOTS * 4e-4                   # rehearsal only: an ASSUMED 0.4 ms per shot
     per_shot = used / (2 * COST_SHOTS)                 # includes fixed job overhead: errs on the high side
     rec = dict(backend=getattr(backend, "name", "fake"), job_id=job.job_id(), shots=2 * COST_SHOTS, qubits=qubits,
@@ -692,7 +700,7 @@ def mode_cost(args):
     path = os.path.join(out_dir(args), "cost.json")
     try:                                          # written whole, then renamed: an interruption never leaves a
         with open(path + ".tmp", "w") as f:       # half-written cost.json (os.replace is atomic). Saved BEFORE the
-            json.dump(rec, f, indent=1)           # ledger says "done", so "done" always means a cost file exists
+            json.dump(rec, f, indent=1)           # ledger says "done"; load_cost uses it only once "done" is there
         os.replace(path + ".tmp", path)
     except OSError as e:
         sys.exit(f"STOP: the cost check finished, but its cost file could not be saved ({e}). Nothing more will be\n"
