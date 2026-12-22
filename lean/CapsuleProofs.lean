@@ -3,3 +3,5 @@ import CapsuleProofs.ZShift
 import CapsuleProofs.BinomialTail
 import CapsuleProofs.Quantum
 import CapsuleProofs.LloydTeleport
+import CapsuleProofs.BitcoinMedian
+import CapsuleProofs.ThresholdMono
