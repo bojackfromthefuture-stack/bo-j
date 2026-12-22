@@ -103,7 +103,7 @@ least `x`. -/
 theorem le_medianTime_iff {l : List ℕ} (hl : l.length = 11) (x : ℕ) :
     x ≤ medianTime l ↔ 6 ≤ l.countP (fun y => decide (x ≤ y)) := by
   have hperm : List.Perm (l.insertionSort (· ≤ ·)) l := List.perm_insertionSort _ _
-  have hsorted : (l.insertionSort (· ≤ ·)).Pairwise (· ≤ ·) := List.sorted_insertionSort _ _
+  have hsorted : (l.insertionSort (· ≤ ·)).Pairwise (· ≤ ·) := List.pairwise_insertionSort _ _
   have hlen : (l.insertionSort (· ≤ ·)).length = 11 := by rw [hperm.length_eq, hl]
   have hi : 11 / 2 < (l.insertionSort (· ≤ ·)).length := by rw [hlen]; norm_num
   unfold medianTime
