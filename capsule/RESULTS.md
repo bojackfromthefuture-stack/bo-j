@@ -153,7 +153,10 @@ agrees with its arm's condition in 99.55% (A) and 99.56% (B) of shots, so the mi
 both arms. P(00) varies across pubs no more than chance allows (χ² = 3.0 and 9.6 on 12 degrees of freedom, p = 1.00
 and 0.66), so there is no sign of drift during the job. The ledger, cost file and data file name the same jobs.
 
-**Next.** Window 2 (short-gap test, part 1) is allowed from 28 days after the null test was sent, 9 Jan 2027 22:24 UTC.
+**Next.** Window 2 (short-gap test, part 1) is allowed by the runner from 28 days after the null test was sent,
+9 Jan 2027 22:24:06 UTC, and only once IBM's 28-day usage figure shows no more than 30 s. IBM counts whole UTC days, so
+its window still holds window 1's use on 9 Jan; in practice the test runs from 10 Jan 2027, after `check` (from
+00:30 UTC) shows 30 s or less.
 
 ## Forward batches: clarification fixed before any is scored (4 Dec 2026)
 

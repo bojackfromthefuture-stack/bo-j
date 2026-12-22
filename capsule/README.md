@@ -324,7 +324,8 @@ these fail:
 - the account names one instance explicitly, IBM reports it as the free **Open Plan** (plan name contains "Open",
   pricing type "free"), and nothing else (paygo, paid, trial, subscription, unknown) is accepted;
 - no test was sent in the previous 28 days (from the ledger `logs/hardware/ledger.jsonl`) and IBM reports no more than
-  30 s used in the current window, and the tests before it in the schedule have run;
+  30 s used in the current window, and the tests before it in the schedule have run. IBM's usage window counts whole
+  UTC days, so in practice a window opens at 00:00 UTC the day after the 28 days end: run `check` first;
 - the projected chip time, from a cost measured on the same real chip and multiplied by 1.5, is under 300 s (half the
   free 10 minutes, whatever extra free time IBM may grant) and under the free time left minus 60 s;
 - every circuit of the job sits on the same physical qubits, and arms A and B compile to the same gate counts (each

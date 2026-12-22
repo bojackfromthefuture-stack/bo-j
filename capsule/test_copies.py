@@ -62,6 +62,8 @@ def test_every_path_the_git_check_covers_keeps_its_bytes():
     """Every file committed() compares byte for byte is -text, so no checkout's line-ending setting changes it."""
     if shutil.which("git") is None:
         pytest.skip("git is not installed")
+    if subprocess.run(["git", "-C", cc.COPIES, "rev-parse", "--git-dir"], capture_output=True).returncode != 0:
+        pytest.skip("not a git clone (an archive copy): there are no attributes to check")
     names = ["INDEX.txt", "CERTS.txt", "../timestamps/BLOCKS.txt"]
     names += [r for _, rel in cc.read_index(cc.os.path.join(cc.COPIES, "INDEX.txt")) for r in (rel, rel + ".ots")]
     out = subprocess.run(["git", "-C", cc.COPIES, "check-attr", "text", "--", *names], capture_output=True,

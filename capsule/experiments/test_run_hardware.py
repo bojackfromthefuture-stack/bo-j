@@ -248,6 +248,7 @@ def test_rehearsal_cost_never_used_for_real_run(tmp_path, monkeypatch):
         RH.load_cost(types.SimpleNamespace(fake=False))
     (tmp_path / "cost.json").write_text(json.dumps({"fake": False, "measured": True, "per_shot_seconds": 3e-4,
                                                      "backend": "ibm_x", "job_id": "y"}))
+    (tmp_path / "ledger.jsonl").write_text(json.dumps({"kind": "cost", "status": "done", "job_id": "y"}) + "\n")
     assert RH.load_cost(types.SimpleNamespace(fake=False))["backend"] == "ibm_x"
 
 
@@ -1023,3 +1024,204 @@ def test_check_says_how_to_resolve_unfinished_cost_checks(tmp_path, monkeypatch)
     (tmp_path / "cost.json").write_text('{"job_id": "C1"}')
     text = "\n".join(RH.unresolved_lines(args))
     assert "job C2" in text and "nothing needs doing" in text and "C1" in text
+
+
+# ---- pre-window-2 audit at a51453e: F1-F5 ----
+
+def test_a_test_send_ibm_does_not_confirm_says_what_to_do(tmp_path, monkeypatch):
+    """F1: the POST raises (connection reset, timeout, 5xx); the message names the attempt, link and nodata, and the
+    "sending" entry stays, blocking a resend."""
+    args, send = _stub_send(monkeypatch, tmp_path, None)
+
+    class Broken:
+        def run(self, pubs):
+            raise type("ConnectionError", (Exception,), {})("Connection reset by peer")
+    monkeypatch.setattr(RH, "sampler_for", lambda b, cap: Broken())
+    with pytest.raises(SystemExit) as e:
+        send()
+    last = RH.ledger(args)[-1]
+    msg = str(e.value)
+    assert last["status"] == "sending"
+    assert "IBM did not confirm the send" in msg and "could not reach IBM" in msg
+    assert f"link {last['attempt']} JOB_ID" in msg and f"nodata {last['attempt']}" in msg
+    assert any("nodata" in line for line in RH.unresolved_lines(args))
+
+
+def test_the_window_stop_gives_ibms_practical_day(tmp_path, monkeypatch):
+    """F2: one test per 28 days by the runner's clock, and in practice from the next UTC day by IBM's usage window."""
+    import json
+    from datetime import datetime, timedelta, timezone
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    sent = datetime(2026, 12, 12, 22, 24, 6, tzinfo=timezone.utc)
+    (tmp_path / "ledger.jsonl").write_text(json.dumps({"kind": "null", "status": "sending", "attempt": "a",
+                                                       "utc": sent.isoformat()}) + "\n")
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return sent + timedelta(days=27)
+    monkeypatch.setattr(RH, "datetime", Clock)
+    with pytest.raises(SystemExit) as e:
+        RH.window_check(types.SimpleNamespace(fake=False), 0.0, "shortgap", 1)
+    msg = str(e.value)
+    assert "allowed from 2027-01-09 22:24:06 UTC" in msg and "in practice\nfrom 2027-01-10 00:00 UTC" in msg
+    assert "python run_hardware.py check" in msg
+
+
+def _cost_run(tmp_path, monkeypatch, replace=None):
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    args = types.SimpleNamespace(fake=False, instance=None)
+
+    class Job:
+        def job_id(self):
+            return "C9"
+
+        def result(self):
+            return [object(), object()]
+
+    class Sampler:
+        def run(self, pubs):
+            return Job()
+    monkeypatch.setattr(RH, "setup", lambda a, chip=None: (None, types.SimpleNamespace(name="ibm_x"), {}))
+    monkeypatch.setattr(RH, "usage", lambda s, when="": (600, 0))
+    monkeypatch.setattr(RH, "compile_same_layout", lambda b, c: (c, [0]))
+    monkeypatch.setattr(RH, "confirm", lambda text, a: None)
+    monkeypatch.setattr(RH, "sampler_for", lambda b, cap: Sampler())
+    monkeypatch.setattr(RH, "counts_from", lambda r, c: {"0 0 00 0 0": 1})
+    monkeypatch.setattr(RH, "save_raw", lambda *a: None)
+    monkeypatch.setattr(RH, "job_seconds", lambda job, wait=True: 3.0)
+    if replace:
+        monkeypatch.setattr(os, "replace", replace)
+    return args
+
+
+def test_cost_file_is_saved_before_the_ledger_says_done(tmp_path, monkeypatch):
+    """F3: "done" in the ledger always means cost.json exists."""
+    args = _cost_run(tmp_path, monkeypatch)
+    real_add = RH.ledger_add
+    seen = []
+
+    def add(a, **e):
+        if e.get("kind") == "cost" and e.get("status") == "done":
+            seen.append((tmp_path / "cost.json").exists())
+        return real_add(a, **e)
+    monkeypatch.setattr(RH, "ledger_add", add)
+    RH.mode_cost(args)
+    assert seen == [True]
+
+
+def test_a_cost_file_that_cannot_be_saved_leaves_no_done(tmp_path, monkeypatch):
+    """F3: a Windows-style PermissionError on the rename gives a clean STOP, and the ledger never says done."""
+    def refuse(a, b):
+        raise PermissionError("the file is in use")
+    args = _cost_run(tmp_path, monkeypatch, replace=refuse)
+    with pytest.raises(SystemExit, match="could not be saved"):
+        RH.mode_cost(args)
+    assert not any(e.get("status") == "done" for e in RH.ledger(args))
+    assert "run  python run_hardware.py cost" in "\n".join(RH.unresolved_lines(args))
+
+
+def test_ctrl_c_after_a_cost_check_was_sent_names_the_command(monkeypatch):
+    """F3: the Ctrl-C message after a cost check was sent but not recorded as finished."""
+    RH._RUN["sent"].append(("cost", "C7"))
+    m = RH.interrupted_message()
+    assert "C7" in m and "python run_hardware.py cost" in m
+
+
+@pytest.mark.parametrize("text", [
+    "[]", "null", '"cost"', "{}", '{"backend": "ibm_x", "job_id": "c"}',
+    '{"backend": "ibm_x", "job_id": "c", "per_shot_seconds": "fast"}',
+    '{"backend": "ibm_x", "job_id": "c", "per_shot_seconds": -1}',
+    '{"backend": "ibm_x", "job_id": "c", "per_shot_seconds": true}',
+    '{"backend": 7, "job_id": "c", "per_shot_seconds": 0.001}',
+    '{"backend": "ibm_x", "per_shot_seconds": 0.001}',
+    '{"backend": "ibm_x", "job_id": "c", "per_shot_seconds": NaN}',
+    '{"backend": "ibm_x", "job_id": "c", "per_shot_seconds": Infinity}',
+    '{"backend": "ibm_x", "job_id": "c", "per_shot_seconds": -Infinity}',
+    '{"backend": "ibm_x", "job_id": "c", "per_shot_seconds": 0}',
+    '{"backend": "ibm_x", "job_id": "c", "per_shot_seconds": ' + "9" * 400 + '}'])
+def test_a_cost_file_of_the_wrong_shape_stops_cleanly(tmp_path, monkeypatch, text):
+    """F4: valid JSON of the wrong shape gives the same clean STOP as a cut-short file, not a traceback."""
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    (tmp_path / "cost.json").write_text(text)
+    with pytest.raises(SystemExit, match="cannot be read"):
+        RH.load_cost(types.SimpleNamespace(fake=False))
+
+
+def test_the_committed_cost_file_still_loads():
+    """F4 must not refuse the real cost check of 12 Dec 2026, which window 2 uses."""
+    cost = RH.load_cost(types.SimpleNamespace(fake=False))
+    assert cost["backend"] == "ibm_fez" and cost["job_id"] == "dcesdj5orb1c738ubb90"
+
+
+@pytest.mark.parametrize("pad", [180, 190, 195, 199, 200])
+def test_ibm_reason_never_shows_part_of_a_key_that_crosses_the_cut(monkeypatch, pad):
+    """F5 mutant 1: the key is blanked before the message is cut at 200 characters, never after."""
+    monkeypatch.setattr(RH, "_SECRETS", [KEY])
+    text = RH.ibm_reason(_ApiError("x" * pad + KEY + " trailing words", 500))
+    assert not any(KEY[i:i + 8] in text for i in range(len(KEY) - 7))
+
+
+def test_ibm_reason_shows_each_cause_once_in_a_loop():
+    """F5 mutant 2: an exception chain that loops back on itself is followed once."""
+    a, b = ValueError("first"), KeyError("second")
+    a.__cause__, b.__cause__ = b, a
+    text = RH.ibm_reason(a)
+    assert text.count("ValueError: first") == 1 and text.count("KeyError:") == 1
+
+
+def test_ibm_reason_shows_at_most_four_causes():
+    """F5 mutant 3: a long chain is cut at four causes."""
+    e = None
+    for i in range(8):
+        new = ValueError(f"cause {i}")
+        new.__cause__ = e
+        e = new
+    assert RH.ibm_reason(e).count("ValueError:") == 4
+
+
+def test_ibm_reason_reads_the_status_from_a_response():
+    """F5 mutant 4: the HTTP status can sit on the exception's response, as requests puts it."""
+    e = RuntimeError("401 Client Error")
+    e.response = types.SimpleNamespace(status_code=401)
+    text = RH.ibm_reason(e)
+    assert "HTTP status 401" in text and "IBM rejected the key" in text
+
+
+def test_check_says_run_cost_when_done_is_recorded_but_cost_json_is_missing(tmp_path, monkeypatch):
+    """F5 mutant 5: a finished cost check in the ledger is no use without its cost.json."""
+    import json
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    args = types.SimpleNamespace(fake=False)
+    (tmp_path / "ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in [
+        {"kind": "cost", "status": "sending"}, {"kind": "cost", "status": "sent", "job_id": "C1"},
+        {"kind": "cost", "status": "done", "job_id": "C1"},
+        {"kind": "cost", "status": "sending"}, {"kind": "cost", "status": "sent", "job_id": "C2"}]))
+    text = "\n".join(RH.unresolved_lines(args))
+    assert "run  python run_hardware.py cost" in text and "nothing needs doing" not in text
+
+
+def test_a_cost_file_whose_check_never_finished_is_refused(tmp_path, monkeypatch):
+    """L-1 (re-check of 48f6244): Ctrl-C between saving cost.json and recording done; that cost is not used."""
+    import json
+    monkeypatch.setattr(RH, "REAL_DIR", str(tmp_path))
+    (tmp_path / "cost.json").write_text(json.dumps({"fake": False, "measured": True, "per_shot_seconds": 3e-4,
+                                                     "backend": "ibm_x", "job_id": "C9"}))
+    (tmp_path / "ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in [
+        {"kind": "cost", "status": "sending"}, {"kind": "cost", "status": "sent", "job_id": "C9"}]))
+    with pytest.raises(SystemExit, match="cost check C9, which the ledger does not show as finished"):
+        RH.load_cost(types.SimpleNamespace(fake=False))
+    with open(tmp_path / "ledger.jsonl", "a") as f:
+        f.write(json.dumps({"kind": "cost", "status": "done", "job_id": "C9", "chip_seconds": 3.0}) + "\n")
+    assert RH.load_cost(types.SimpleNamespace(fake=False))["job_id"] == "C9"
+
+
+def test_a_real_cost_check_with_no_chip_time_is_done_without_a_cost_file(tmp_path, monkeypatch):
+    """N-1: IBM reports no chip time; the job is recorded done with chip_seconds None, and no cost.json is written."""
+    args = _cost_run(tmp_path, monkeypatch)
+    monkeypatch.setattr(RH, "job_seconds", lambda job, wait=True: float("nan"))
+    with pytest.raises(SystemExit, match="no cost file was"):
+        RH.mode_cost(args)
+    last = RH.ledger(args)[-1]
+    assert last["status"] == "done" and last["chip_seconds"] is None and last["job_id"] == "C9"
+    assert not (tmp_path / "cost.json").exists()

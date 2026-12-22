@@ -91,10 +91,14 @@ numpy and scipy (and qiskit for the hardware runner's tests); without them they 
 * **Zenodo:** release `v3-letter`, DOI [10.5281/zenodo.25185627](https://doi.org/10.5281/zenodo.25185627); every
   version, always the latest: [10.5281/zenodo.25185626](https://doi.org/10.5281/zenodo.25185626).
 * **Software Heritage:** [archived origin](https://archive.softwareheritage.org/browse/origin/?origin_url=https://github.com/bojackfromthefuture-stack/bo-j),
-  saved on 13 December 2026 (branch `letter-v3` at `413a9d5`, the audited pull request) and on 14 December 2026
-  (the default branch and the tag `v3-letter` at `ee5548d`, the merge).
-* **Bitcoin timestamps:** OpenTimestamps proofs of the three conventions, the schedule, the CURBy-Q notes and the
-  letter's manifest are in [capsule/timestamps/](capsule/timestamps/).
+  saved on 13 December 2026 (branch `letter-v3` at `413a9d5`, the audited pull request), on 14 December 2026
+  (the default branch and the tag `v3-letter` at `ee5548d`, the merge) and on 21 December 2026 (full visit at
+  01:24:20 UTC, the default branch at `1fdaf9b`, holding the first copy of both archives).
+* **Bitcoin timestamps:** OpenTimestamps proofs of the three conventions, the schedule, the CURBy-Q notes, the
+  letter's manifest and the two NIST notes are in [capsule/timestamps/](capsule/timestamps/).
+* **Copies of the archives for CONVENTION_v3:** the first copy of NIST's beacon and CURBy-Q, made on 20 December 2026
+  and timestamped in Bitcoin blocks 980979 and 980983, is in [capsule/copies/](capsule/copies/README.md). Copies follow
+  at least every three months until 31 December 2029.
 
 ## License
 
