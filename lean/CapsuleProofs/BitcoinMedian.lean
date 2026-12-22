@@ -73,7 +73,7 @@ theorem le_getD_iff_count {u : List ℕ} (hu : u.Pairwise (· ≤ ·)) {i : ℕ}
         rw [List.countP_eq_length]
         intro b hb
         exact decide_eq_true (le_trans hxa (ha b hb))
-      rw [if_pos hxa, hall]
+      rw [ite_eq_left hxa, hall]
       constructor
       · intro _
         omega
@@ -84,7 +84,7 @@ theorem le_getD_iff_count {u : List ℕ} (hu : u.Pairwise (· ≤ ·)) {i : ℕ}
           have hj : j < v.length := by simpa using hi
           rw [List.getD_cons_succ, List.getD_eq_getElem _ _ hj]
           exact le_trans hxa (ha _ (List.getElem_mem hj))
-    · rw [if_neg hxa, add_zero]
+    · rw [ite_eq_right hxa, add_zero]
       cases i with
       | zero =>
         rw [List.getD_cons_zero]

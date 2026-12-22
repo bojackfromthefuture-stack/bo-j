@@ -57,15 +57,15 @@ theorem tail_succ_succ_expand (N k : ℕ) (p : ℝ) :
       (if k ≤ i then ((N.choose i : ℝ) + (N.choose (i + 1) : ℝ)) * p ^ (i + 1) * (1 - p) ^ (N - i)
        else 0) := by
   unfold tail
-  rw [sum_filter, sum_range_succ', if_neg (show ¬(k + 1 ≤ 0) by omega), add_zero]
+  rw [sum_filter, sum_range_succ', ite_eq_right (show ¬(k + 1 ≤ 0) by omega), add_zero]
   refine sum_congr rfl (fun i _ => ?_)
   by_cases hki : k ≤ i
-  · rw [if_pos (show k + 1 ≤ i + 1 by omega), if_pos hki]
+  · rw [ite_eq_left (show k + 1 ≤ i + 1 by omega), ite_eq_left hki]
     unfold bterm
     rw [Nat.choose_succ_succ, show N + 1 - (i + 1) = N - i by omega]
     push_cast
     ring
-  · rw [if_neg (show ¬(k + 1 ≤ i + 1) by omega), if_neg hki]
+  · rw [ite_eq_right (show ¬(k + 1 ≤ i + 1) by omega), ite_eq_right hki]
 
 theorem tail_expand (N k : ℕ) (p : ℝ) :
     tail N k p = ∑ i ∈ range (N + 1),
@@ -78,12 +78,12 @@ theorem tail_succ_expand (N k : ℕ) (p : ℝ) :
     tail N (k + 1) p = ∑ i ∈ range N,
       (if k ≤ i then (N.choose (i + 1) : ℝ) * p ^ (i + 1) * (1 - p) ^ (N - (i + 1)) else 0) := by
   unfold tail
-  rw [sum_filter, sum_range_succ', if_neg (show ¬(k + 1 ≤ 0) by omega), add_zero]
+  rw [sum_filter, sum_range_succ', ite_eq_right (show ¬(k + 1 ≤ 0) by omega), add_zero]
   refine sum_congr rfl (fun i _ => ?_)
   by_cases hki : k ≤ i
-  · rw [if_pos (show k + 1 ≤ i + 1 by omega), if_pos hki]
+  · rw [ite_eq_left (show k + 1 ≤ i + 1 by omega), ite_eq_left hki]
     rfl
-  · rw [if_neg (show ¬(k + 1 ≤ i + 1) by omega), if_neg hki]
+  · rw [ite_eq_right (show ¬(k + 1 ≤ i + 1) by omega), ite_eq_right hki]
 
 /-- **Conditioning on the last day.** `P_{N+1}(≥ k+1) = p·P_N(≥ k) + (1-p)·P_N(≥ k+1)`. -/
 theorem tail_succ_succ (N k : ℕ) (p : ℝ) :
