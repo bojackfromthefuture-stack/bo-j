@@ -92,6 +92,9 @@ numpy and scipy (and qiskit for the hardware runner's tests); without them they 
 
 * **Zenodo:** release `v3-letter`, DOI [10.5281/zenodo.25185627](https://doi.org/10.5281/zenodo.25185627); every
   version, always the latest: [10.5281/zenodo.25185626](https://doi.org/10.5281/zenodo.25185626).
+* **Raw CURBy-Q chain:** all 84,647 signed pulses and the chain record, as CURBy's API served them in December 2026,
+  published on Zenodo on 24 December 2026: DOI [10.5281/zenodo.25575842](https://doi.org/10.5281/zenodo.25575842);
+  every version: [10.5281/zenodo.25575841](https://doi.org/10.5281/zenodo.25575841).
 * **Software Heritage:** [archived origin](https://archive.softwareheritage.org/browse/origin/?origin_url=https://github.com/bojackfromthefuture-stack/bo-j),
   saved on 13 December 2026 (branch `letter-v3` at `413a9d5`, the audited pull request), on 14 December 2026
   (the default branch and the tag `v3-letter` at `ee5548d`, the merge) and on 21 December 2026 (full visit at
