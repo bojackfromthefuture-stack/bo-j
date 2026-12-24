@@ -10,9 +10,9 @@ CURBy-Q part of the copies that CONVENTION_v3.txt section 5 requires. Standard l
 fetch stores each round exactly as the Twine API serves it, plus the chain record and any pulse that no round
 holds, up to the end of the chain given by /curbyq/round/latest (latest.json keeps the highest end seen). It can
 be stopped (Ctrl-C) and rerun; it stops by itself after 20 failed rounds in a row, and ends with an error unless
-every pulse up to that end is saved. The raw folder is the full chain (about 85,000 pulses); keep it,
-it is the only copy outside CURBy's own servers. runs checks every pulse's CID and RS256 signature against the
-chain record (twine_verify.py), that indices run 0, 1, 2, ... without a gap, and that each pulse's links[0] is
+every pulse up to that end is saved. The raw folder is the full chain (about 85,000 pulses); keep it.
+The chain as downloaded in December 2026 is also on Zenodo, DOI 10.5281/zenodo.25575842.
+runs checks every pulse's CID and RS256 signature against the chain record (twine_verify.py), that indices run 0, 1, 2, ... without a gap, and that each pulse's links[0] is
 the CID of the pulse before. For each UTC day D with a "randomness" pulse it then keeps the run from the last
 pulse dated before D (or from index 0, if that is dated on D) to the first randomness pulse dated on D, which
 proves that pulse is the day's header (CONVENTION_v2.txt section 2), plus that round's request pulse. If that
